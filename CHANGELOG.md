@@ -1,5 +1,12 @@
 # تاریخچه تغییرات (CHANGELOG)
 
+## [2.3.1] - 2026-11-29
+
+### اصلاح خطاها و هم‌ترازی کامل خط ساخت با MartiaPlanner
+- **رفع کامل مشکل کار نکردن منوها و دکمه‌ها در نسخه نصبی ویندوز (`Tauri v2`):** تنظیم `"csp": null` در `src-tauri/tauri.conf.json` (مشابه پروژه `MartiaPlanner`) جهت جلوگیری از تزریق خودکار `nonce` توسط کامپایلر Tauri v2 در `script-src` که در موتور Chromium WebView2 باعث غیرفعال شدن `'unsafe-inline'` و مسدود شدن تمام رویدادهای `onclick="switchTab(...)"` منوها می‌شد.
+- **اتصال مستقیم رویدادهای ناوبری در جاوااسکریپت (`bindNavigationButtons`):** اتصال مستقیم توابع جاوااسکریپتی به تمام دکمه‌های منوی اصلی کناری، زیرتب‌های تنظیمات/گزارش‌ها/اپیوم و نوار ناوبری موبایل در هنگام راه‌اندازی برنامه، به‌همراه ایزوله‌سازی خطای رندرینگ در `switchTab` و بازگشت امن (`Fallback`) لایه ذخیره‌سازی بومی به `IndexedDB`.
+- **هم‌ترازی گردش‌کارهای ساخت و انتشار ویندوز و اندروید با پروژه `MartiaPlanner`:** جایگزینی گردش‌کار قبلی با دو گردش‌کار استاندارد `Build Windows (.exe / .msi) & Android (.apk) Releases` (`.github/workflows/release-builds.yml`) و `Deploy NasimRahayi to GitHub Pages` (`.github/workflows/deploy-pages.yml`) همراه با تولید هر سه فایل ویندوز (`-Setup.exe`، `.exe` پرتابل و `.msi`)، امضای مستقیم فایل اندروید (`zipalign` + `apksigner`) و انتشار خودکار تک‌فایل HTML در GitHub Releases.
+
 ## [2.3.0] - 2026-11-29
 
 ### امکانات جدید و بهبود رابط کاربری (فاز ۴)

@@ -313,34 +313,44 @@
 
     window.NRIDB = {
         async open() {
-            const tauriInvoke = window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === 'function'
-                ? window.__TAURI__.core.invoke
-                : null;
+            const tauriInvoke = (window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === 'function')
+                ? window.__TAURI__.core.invoke.bind(window.__TAURI__.core)
+                : (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function')
+                    ? window.__TAURI_INTERNALS__.invoke.bind(window.__TAURI_INTERNALS__)
+                    : null;
             const androidBridge = window.NRAndroid && typeof window.NRAndroid.dbGetAll === 'function'
                 ? window.NRAndroid
                 : null;
 
             if (tauriInvoke) {
-                window.NR_NATIVE = true;
-                window.NR_DB_ENGINE = 'sqlite';
-                const info = await tauriInvoke('db_info');
-                const handleStore = await tryOpenHandleStore();
-                const store = new TauriSqliteStore(tauriInvoke, handleStore, info);
-                await migrateLegacyIdbToSqlite(store, handleStore);
-                return store;
+                try {
+                    window.NR_NATIVE = true;
+                    window.NR_DB_ENGINE = 'sqlite';
+                    const info = await tauriInvoke('db_info');
+                    const handleStore = await tryOpenHandleStore();
+                    const store = new TauriSqliteStore(tauriInvoke, handleStore, info);
+                    await migrateLegacyIdbToSqlite(store, handleStore);
+                    return store;
+                } catch (err) {
+                    console.warn('[DB] Tauri SQLite bridge error, falling back to IndexedDB:', err);
+                }
             }
 
             if (androidBridge) {
-                window.NR_NATIVE = true;
-                window.NR_DB_ENGINE = 'sqlite';
-                const parsedInfo = JSON.parse(androidBridge.dbInfo());
-                if (!parsedInfo || !parsedInfo.ok) {
-                    throw new Error((parsedInfo && parsedInfo.error) || 'باز کردن پایگاه داده SQLite ناموفق بود.');
+                try {
+                    window.NR_NATIVE = true;
+                    window.NR_DB_ENGINE = 'sqlite';
+                    const parsedInfo = JSON.parse(androidBridge.dbInfo());
+                    if (!parsedInfo || !parsedInfo.ok) {
+                        throw new Error((parsedInfo && parsedInfo.error) || 'باز کردن پایگاه داده SQLite ناموفق بود.');
+                    }
+                    const handleStore = await tryOpenHandleStore();
+                    const store = new AndroidSqliteStore(androidBridge, handleStore, parsedInfo.data);
+                    await migrateLegacyIdbToSqlite(store, handleStore);
+                    return store;
+                } catch (err) {
+                    console.warn('[DB] Android SQLite bridge error, falling back to IndexedDB:', err);
                 }
-                const handleStore = await tryOpenHandleStore();
-                const store = new AndroidSqliteStore(androidBridge, handleStore, parsedInfo.data);
-                await migrateLegacyIdbToSqlite(store, handleStore);
-                return store;
             }
 
             window.NR_DB_ENGINE = 'indexeddb';

@@ -185,11 +185,31 @@ test('Phase 2 - SEC-001: clearAllData enforces confirmation checkbox, two-step c
     assert.equal(checkboxEl.checked, false, 'Safety checkbox must be reset to unchecked after wipe');
 });
 
-test('Phase 2 - SEC-005: tauri.conf.json defines an explicit offline Content Security Policy (CSP)', () => {
+test('Phase 2 - SEC-005 & Windows Tauri Menu Fix: tauri.conf.json sets csp to null (matching MartiaPlanner) and bindNavigationButtons wires all sidebar menus', () => {
     const tauriConf = JSON.parse(fs.readFileSync(path.join(ROOT, 'src-tauri/tauri.conf.json'), 'utf8'));
     const csp = tauriConf?.app?.security?.csp;
-    assert.equal(typeof csp, 'string', 'CSP in tauri.conf.json must be a non-null string');
-    assert.ok(csp.includes("default-src 'self'"), 'CSP must restrict default-src');
-    assert.ok(csp.includes("object-src 'none'"), 'CSP must disallow object-src');
-    assert.ok(csp.includes("frame-ancestors 'none'"), 'CSP must disallow frame-ancestors');
+    assert.equal(csp, null, 'CSP in tauri.conf.json must be null so Tauri v2 does not inject a script-src nonce that blocks inline onclick menu handlers in Windows WebView2');
+
+    const buttons = {};
+    const tabIds = ['dashboard', 'add-patient', 'patients-list', 'follow-ups', 'dispense', 'opium', 'reports-analytics', 'settings'];
+    tabIds.forEach(id => {
+        buttons['btn-' + id] = { id: 'btn-' + id, onclick: null, classList: { add() {}, remove() {} } };
+    });
+
+    const ctx = createSandbox({
+        document: {
+            readyState: 'complete',
+            addEventListener: () => {},
+            getElementById: (id) => buttons[id] || null,
+            querySelectorAll: () => [],
+            querySelector: () => null
+        }
+    });
+    loadScript(ctx, 'src/js/core/utils.js');
+    loadScript(ctx, 'src/js/core/navigation.js');
+
+    ctx.bindNavigationButtons();
+    for (const id of tabIds) {
+        assert.equal(typeof buttons['btn-' + id].onclick, 'function', `Sidebar button btn-${id} must have a programmatic onclick function bound`);
+    }
 });

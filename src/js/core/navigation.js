@@ -75,6 +75,9 @@ window.__nrBoot = async () => {
     handleDrugDosageUnits('p-drug', 'p-dosage-container', 'p-dosage-unit');
     togglePriorityField('p-drug', 'p-priority-container');
 
+    // Programmatically bind all main and sub-tab navigation buttons
+    bindNavigationButtons();
+
     // Switch to Dashboard Initial view
     switchTab('dashboard');
 };
@@ -237,59 +240,93 @@ window.__nrBoot = async () => {
     }
 
     // Navigation Tab Switching Controller
+    const MAIN_TAB_IDS = [
+        'dashboard', 'add-patient', 'patients-list', 'follow-ups',
+        'dispense', 'opium', 'reports-analytics', 'settings'
+    ];
+
+    function bindNavigationButtons() {
+        MAIN_TAB_IDS.forEach(id => {
+            const btn = document.getElementById('btn-' + id);
+            if (btn) btn.onclick = () => window.switchTab(id);
+        });
+        ['clinic', 'staff', 'data', 'about', 'security'].forEach(sub => {
+            const btn = document.getElementById('btn-settings-sub-' + sub);
+            if (btn) btn.onclick = () => switchSettingsSubTab(sub);
+        });
+        ['builder', 'reviews'].forEach(sub => {
+            const btn = document.getElementById('btn-reports-sub-' + sub);
+            if (btn) btn.onclick = () => switchReportsSubTab(sub);
+        });
+        ['list', 'report'].forEach(sub => {
+            const btn = document.getElementById('btn-opium-sub-' + sub);
+            if (btn) btn.onclick = () => switchOpiumSubTab(sub);
+        });
+        document.querySelectorAll('#mobile-bottom-nav [data-mnav]').forEach(btn => {
+            const key = btn.dataset && btn.dataset.mnav;
+            if (!key) return;
+            btn.onclick = () => {
+                if (key === '__menu' && typeof openMobileMenu === 'function') openMobileMenu();
+                else window.switchTab(key);
+            };
+        });
+        document.querySelectorAll('#mobile-nav-sheet [data-msheet]').forEach(btn => {
+            const key = btn.dataset && btn.dataset.msheet;
+            if (!key) return;
+            btn.onclick = () => window.switchTab(key);
+        });
+    }
+
     function switchTab(tabId, keepEditState = false) {
-        document.getElementById('tab-dashboard').classList.add('hidden');
-        document.getElementById('tab-add-patient').classList.add('hidden');
-        document.getElementById('tab-patients-list').classList.add('hidden');
-        document.getElementById('tab-follow-ups').classList.add('hidden');
-        document.getElementById('tab-dispense').classList.add('hidden');
-        document.getElementById('tab-opium').classList.add('hidden');
-        document.getElementById('tab-reports-analytics').classList.add('hidden');
-        document.getElementById('tab-settings').classList.add('hidden');
+        MAIN_TAB_IDS.forEach(id => {
+            const tabEl = document.getElementById('tab-' + id);
+            if (tabEl) tabEl.classList.add('hidden');
+            const btnEl = document.getElementById('btn-' + id);
+            if (btnEl) btnEl.classList.remove('sidebar-active');
+        });
 
-        document.getElementById('tab-' + tabId).classList.remove('hidden');
+        const activeTabEl = document.getElementById('tab-' + tabId);
+        if (activeTabEl) activeTabEl.classList.remove('hidden');
 
-        document.getElementById('btn-dashboard').classList.remove('sidebar-active');
-        document.getElementById('btn-add-patient').classList.remove('sidebar-active');
-        document.getElementById('btn-patients-list').classList.remove('sidebar-active');
-        document.getElementById('btn-follow-ups').classList.remove('sidebar-active');
-        document.getElementById('btn-dispense').classList.remove('sidebar-active');
-        document.getElementById('btn-opium').classList.remove('sidebar-active');
-        document.getElementById('btn-reports-analytics').classList.remove('sidebar-active');
-        document.getElementById('btn-settings').classList.remove('sidebar-active');
+        const activeBtnEl = document.getElementById('btn-' + tabId);
+        if (activeBtnEl) activeBtnEl.classList.add('sidebar-active');
 
-        document.getElementById('btn-' + tabId).classList.add('sidebar-active');
-
-        if (tabId === 'add-patient') {
-            const editIdEl = document.getElementById('form-edit-id');
-            if (!keepEditState && editIdEl && editIdEl.value && typeof resetPatientForm === 'function') {
-                resetPatientForm();
-            } else if (!editIdEl || !editIdEl.value) {
-                document.getElementById('btn-submit-form').innerText = "ثبت";
-                updateLastPatientCodeHint();
+        try {
+            if (tabId === 'add-patient') {
+                const editIdEl = document.getElementById('form-edit-id');
+                if (!keepEditState && editIdEl && editIdEl.value && typeof resetPatientForm === 'function') {
+                    resetPatientForm();
+                } else if (!editIdEl || !editIdEl.value) {
+                    const submitBtn = document.getElementById('btn-submit-form');
+                    if (submitBtn) submitBtn.innerText = "ثبت";
+                    updateLastPatientCodeHint();
+                }
             }
-        }
 
-        if (tabId === 'dashboard') {
-            renderDashboard();
-        } else if (tabId === 'patients-list') {
-            renderPatientsList();
-        } else if (tabId === 'follow-ups') {
-            renderVisitsList();
-        } else if (tabId === 'dispense') {
-            renderDispenseList();
-        } else if (tabId === 'opium') {
-            // ورود تازه به منوی مدیریت اپیوم همیشه با تب «فهرست بیماران» باز می‌شود؛
-            // اما جابه‌جایی داخلی بین دو تب (switchOpiumSubTab) هرگز این مقدار را از اینجا بازنشانی نمی‌کند.
-            if (typeof opiumUI !== 'undefined') opiumUI.subTab = 'list';
-            renderOpiumPage();
-        } else if (tabId === 'reports-analytics') {
-            resetReportBuilder();
-        } else if (tabId === 'settings') {
-            renderSettings();
-            switchSettingsSubTab('clinic');
+            if (tabId === 'dashboard') {
+                renderDashboard();
+            } else if (tabId === 'patients-list') {
+                renderPatientsList();
+            } else if (tabId === 'follow-ups') {
+                renderVisitsList();
+            } else if (tabId === 'dispense') {
+                renderDispenseList();
+            } else if (tabId === 'opium') {
+                // ورود تازه به منوی مدیریت اپیوم همیشه با تب «فهرست بیماران» باز می‌شود؛
+                // اما جابه‌جایی داخلی بین دو تب (switchOpiumSubTab) هرگز این مقدار را از اینجا بازنشانی نمی‌کند.
+                if (typeof opiumUI !== 'undefined') opiumUI.subTab = 'list';
+                renderOpiumPage();
+            } else if (tabId === 'reports-analytics') {
+                resetReportBuilder();
+            } else if (tabId === 'settings') {
+                renderSettings();
+                switchSettingsSubTab('clinic');
+            }
+        } catch (err) {
+            console.error('[Navigation] Error rendering tab ' + tabId + ':', err);
         }
     }
+    window.switchTab = switchTab;
 
     function switchSettingsSubTab(subTabId) {
         const clinicTab = document.getElementById('settings-sub-tab-clinic');

@@ -32,8 +32,10 @@ function closeMobileMenu() {
 
 (function wrapSwitchTabForMobile() {
     const originalSwitchTab = window.switchTab;
-    window.switchTab = function (tabId) {
-        originalSwitchTab(tabId);
+    window.switchTab = function (tabId, keepEditState) {
+        if (typeof originalSwitchTab === 'function') {
+            originalSwitchTab(tabId, keepEditState);
+        }
         syncMobileNav(tabId);
         closeMobileMenu();
         if (isMobileViewport()) {
