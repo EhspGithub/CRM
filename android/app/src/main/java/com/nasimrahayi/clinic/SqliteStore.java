@@ -64,6 +64,7 @@ final class SqliteStore extends SQLiteOpenHelper {
             execPragma(db, "PRAGMA synchronous = NORMAL");
             execPragma(db, "PRAGMA temp_store = MEMORY");
             execPragma(db, "PRAGMA busy_timeout = 5000");
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_records_store_updated ON records (store, updated_at)");
         }
     }
 
@@ -83,6 +84,7 @@ final class SqliteStore extends SQLiteOpenHelper {
                         + "updated_at INTEGER NOT NULL DEFAULT 0,"
                         + "PRIMARY KEY (store, id))"
         );
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_records_store_updated ON records (store, updated_at)");
         db.execSQL(
                 "CREATE TABLE IF NOT EXISTS meta ("
                         + "key TEXT PRIMARY KEY,"

@@ -137,7 +137,7 @@
             opiumPeriods: window.opiumPeriods || [],
             settings: window.settings,
             staff: window.staff,
-            exportedAt: new Date().toLocaleDateString('fa-IR')
+            exportedAt: getShamsiToday()
         };
     }
 
@@ -380,17 +380,9 @@
 
         const selectedColumns = EXCEL_EXPORT_COLUMNS.filter(col => checkedKeys.includes(col.key));
 
-        const escapeCSV = (str) => {
-            if (str === null || str === undefined) return '""';
-            let stringified = str.toString();
-            // Escape quotes and wrap in quotes if there's a comma, line break or quote
-            if (stringified.includes('"') || stringified.includes(',') || stringified.includes('\n')) {
-                stringified = '"' + stringified.replace(/"/g, '""') + '"';
-            }
-            return stringified;
-        };
+        const escapeCSV = (str) => typeof escapeCSVField === 'function' ? escapeCSVField(str) : String(str ?? '');
 
-        const headers = selectedColumns.map(col => col.label);
+        const headers = selectedColumns.map(col => escapeCSV(col.label));
         const rows = window.patients.map(p => selectedColumns.map(col => escapeCSV(col.getValue(p))));
 
         // \uFEFF forces Excel to read the file as UTF-8 (supports Persian characters seamlessly)
@@ -400,7 +392,7 @@
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
-        link.download = `nasim_rahayi_export_${new Date().toLocaleDateString('fa-IR').replace(/\//g, '-')}.csv`;
+        link.download = `nasim_rahayi_export_${getShamsiToday().replace(/\//g, '-')}.csv`;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
@@ -537,13 +529,14 @@
                         currentDrug: pCurrentDrug,
                         currentDosage: pCurrentDosage,
                         status: "فعال",
+                        fileStatus: "فعال",
                         attendance: "منظم",
                         deactiveReason: "",
-                        deactiveNotes: ""
+                        deactiveNotes: "",
+                        _updatedAt: Date.now()
                     };
 
                     window.patients.unshift(newPatient);
-                    dbPutRecord('patients', newPatient);
                     usedCodesSoFar.add(newPatient.code);
                     importedCount++;
                 }
@@ -556,6 +549,7 @@
                 }
 
                 if (importedCount > 0) {
+                    dbPutAll('patients', window.patients);
                     triggerBackupReminder();
                     renderDashboard();
                     if (!document.getElementById('tab-patients-list').classList.contains('hidden')) {
@@ -577,48 +571,71 @@
         reader.readAsText(file);
     }
 
-    // NEW: Clear all database and local storage
+    // NEW: Clear all database and local storage (SEC-001: protected by safety checkbox & two-step confirmation)
     function clearAllData() {
+        const confirmCheckbox = document.getElementById('confirm-clear-all-checkbox');
+        if (confirmCheckbox && !confirmCheckbox.checked) {
+            showCustomAlert(
+                "تأیید ایمنی الزامی است",
+                "برای جلوگیری از حذف ناخواسته اطلاعات کلینیک، ابتدا تیک گزینه «تأیید می‌کنم که از اطلاعات فعلی فایل پشتیبان تهیه کرده‌ام» را در کادر پاکسازی فعال نمایید."
+            );
+            return;
+        }
+
+        const totalPatients = Array.isArray(window.patients) ? window.patients.length : 0;
+        const totalVisits = Array.isArray(window.visits) ? window.visits.length : 0;
+
         showCustomConfirm(
-            "هشدار امنیتی: پاکسازی کل دیتابیس", 
-            "آیا از حذف تمامی مراجعین، سوابق ویزیت‌ها، گزارشات و لاگ‌ها اطمینان دارید؟ این عمل غیرقابل بازگشت است و دیتابیس به حالت خام (صفر) در می‌آید!", 
-            async () => {
-                // Empty all arrays
-                window.patients = [];
-                window.visits = [];
-                window.contactLogs = [];
-                window.insuranceHistory = [];
-                window.auditLogs = [];
-                window.backupHistory = [];
-                window.patientReviews = [];
-                window.opiumMembers = [];
-                window.opiumPlans = [];
-                window.opiumDeliveries = [];
-                window.opiumPeriods = [];
+            "هشدار امنیتی (مرحله ۱ از ۲): پاکسازی کل دیتابیس", 
+            `آیا از حذف تمامی اطلاعات سامانه شامل ${toPersianDigits(totalPatients)} پرونده مراجع و ${toPersianDigits(totalVisits)} رکورد ویزیت اطمینان دارید؟ این عمل غیرقابل بازگشت است!`, 
+            () => {
+                showCustomConfirm(
+                    "تأیید نهایی (مرحله ۲ از ۲): حذف دائمی اطلاعات",
+                    "هشدار نهایی: با تأیید این مرحله، کل پایگاه داده به حالت خام (صفر) بازنشانی می‌شود و هیچ راهی برای بازگردانی بدون فایل پشتیبان وجود ندارد. آیا کاملاً مطمئن هستید؟",
+                    async () => {
+                        // Empty all arrays
+                        window.patients = [];
+                        window.visits = [];
+                        window.contactLogs = [];
+                        window.insuranceHistory = [];
+                        window.auditLogs = [];
+                        window.backupHistory = [];
+                        window.patientReviews = [];
+                        window.mergeConflictLog = [];
+                        window.opiumMembers = [];
+                        window.opiumPlans = [];
+                        window.opiumDeliveries = [];
+                        window.opiumPeriods = [];
 
-                // Reset to defaults
-                window.settings = JSON.parse(JSON.stringify(defaultSettings));
-                window.staff = JSON.parse(JSON.stringify(defaultStaff));
+                        // Reset to defaults
+                        window.settings = JSON.parse(JSON.stringify(defaultSettings));
+                        window.staff = JSON.parse(JSON.stringify(defaultStaff));
 
-                // Clear local storage fallbacks if any
-                localStorage.removeItem('nr_patients');
-                localStorage.removeItem('nr_visits');
-                localStorage.removeItem('nr_contact_logs');
-                localStorage.removeItem('nr_insurance_history');
-                localStorage.removeItem('nr_audit_logs');
-                localStorage.removeItem('nr_settings');
-                localStorage.removeItem('nr_staff');
-                // No need to remove old backupHistory from localStorage as it didn't exist there
+                        // Clear local storage fallbacks if any
+                        if (typeof localStorage !== 'undefined' && localStorage) {
+                            localStorage.removeItem('nr_patients');
+                            localStorage.removeItem('nr_visits');
+                            localStorage.removeItem('nr_contact_logs');
+                            localStorage.removeItem('nr_insurance_history');
+                            localStorage.removeItem('nr_audit_logs');
+                            localStorage.removeItem('nr_settings');
+                            localStorage.removeItem('nr_staff');
+                        }
 
-                // Save empty states to IndexedDB
-                await syncDatabase();
+                        // Save empty states to IndexedDB / SQLite
+                        await syncDatabase();
 
-                showToast("تمامی اطلاعات سامانه با موفقیت پاکسازی شد. در حال بارگذاری مجدد...");
+                        if (confirmCheckbox) confirmCheckbox.checked = false;
+                        showToast("تمامی اطلاعات سامانه با موفقیت پاکسازی شد. در حال بارگذاری مجدد...");
 
-                // Reload to refresh charts and views cleanly
-                setTimeout(() => {
-                    window.location.reload();
-                }, 1500);
+                        // Reload to refresh charts and views cleanly
+                        setTimeout(() => {
+                            if (window.location && typeof window.location.reload === 'function') {
+                                window.location.reload();
+                            }
+                        }, 1500);
+                    }
+                );
             }
         );
     }

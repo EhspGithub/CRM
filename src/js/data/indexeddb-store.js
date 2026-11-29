@@ -269,29 +269,45 @@
             if (migrated === '1') return;
 
             const currentCounts = await sqliteStore.counts();
-            const sqliteHasData = SQLITE_STORES.some(s => (currentCounts[s] || 0) > 0);
-            if (sqliteHasData) {
+            // فقط وجود داده واقعی بیمار/ویزیت/اپیوم را نشانه پر بودن SQLite بدان (نه صرفاً settings پیش‌فرض)
+            const dataStores = ['patients', 'visits', 'contactLogs', 'opiumMembers', 'opiumDeliveries'];
+            const sqliteHasRealData = dataStores.some(s => (currentCounts[s] || 0) > 0);
+            if (sqliteHasRealData) {
                 await sqliteStore.setMeta('idb_migrated', '1');
                 return;
             }
 
-            if (legacyIdb) {
-                const map = {};
-                let totalLegacy = 0;
-                for (const s of SQLITE_STORES) {
-                    const rows = await legacyIdb.getAll(s);
-                    if (rows && rows.length) {
-                        map[s] = rows;
-                        totalLegacy += rows.length;
+            if (!legacyIdb) return;
+
+            const map = {};
+            let totalLegacy = 0;
+            for (const s of SQLITE_STORES) {
+                const rows = await legacyIdb.getAll(s);
+                if (Array.isArray(rows) && rows.length) {
+                    const validRows = rows
+                        .filter(r => r && typeof r === 'object')
+                        .map((r, idx) => {
+                            if (r.id === undefined || r.id === null || String(r.id) === '') {
+                                const fallbackId = (s === 'settings' || s === 'staff')
+                                    ? 'main'
+                                    : `legacy_${s}_${idx}_${Date.now()}`;
+                                return Object.assign({}, r, { id: fallbackId });
+                            }
+                            return r;
+                        });
+                    if (validRows.length) {
+                        map[s] = validRows;
+                        totalLegacy += validRows.length;
                     }
                 }
-                if (totalLegacy > 0) {
-                    await sqliteStore.replaceAll(map);
-                }
+            }
+
+            if (totalLegacy > 0) {
+                await sqliteStore.replaceAll(map);
             }
             await sqliteStore.setMeta('idb_migrated', '1');
         } catch (err) {
-            console.warn('[DB] Legacy IndexedDB to SQLite migration skipped:', err);
+            console.error('[DB] Legacy IndexedDB to SQLite migration failed (will retry on next launch):', err);
         }
     }
 

@@ -46,6 +46,59 @@ function jalaliToGregorian(jy, jm, jd) {
     return [gy, gm, gd];
 }
 
+// Pure math algorithm for Gregorian to Jalali conversion (independent of OS/Browser locale)
+function gregorianToJalali(gy, gm, gd) {
+    const g_d_m = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+    let jy = (gy <= 1600) ? 0 : 979;
+    gy -= (gy <= 1600) ? 621 : 1600;
+    const gy2 = (gm > 2) ? (gy + 1) : gy;
+    let days = (365 * gy) + parseInt((gy2 + 3) / 4) - parseInt((gy2 + 99) / 100) + parseInt((gy2 + 399) / 400) - 80 + gd + g_d_m[gm - 1];
+    jy += 33 * parseInt(days / 12053);
+    days %= 12053;
+    jy += 4 * parseInt(days / 1461);
+    days %= 1461;
+    jy += parseInt((days - 1) / 365);
+    if (days > 365) days = (days - 1) % 365;
+    const jm = (days < 186) ? 1 + parseInt(days / 31) : 7 + parseInt((days - 186) / 30);
+    const jd = 1 + ((days < 186) ? (days % 31) : ((days - 186) % 30));
+    return [jy, jm, jd];
+}
+
+function getShamsiToday() {
+    try {
+        const now = new Date();
+        const gy = now.getFullYear();
+        const gm = now.getMonth() + 1;
+        const gd = now.getDate();
+        const [jy, jm, jd] = gregorianToJalali(gy, gm, gd);
+        const mm = jm < 10 ? '0' + jm : jm;
+        const dd = jd < 10 ? '0' + jd : jd;
+        return `${jy}/${mm}/${dd}`;
+    } catch (e) {
+        console.error("Date computation error:", e);
+        return "1405/01/01";
+    }
+}
+
+function getBackupTimestampString() {
+    try {
+        const now = new Date();
+        const gy = now.getFullYear();
+        const gm = now.getMonth() + 1;
+        const gd = now.getDate();
+        const [jy, jm, jd] = gregorianToJalali(gy, gm, gd);
+        const mm = jm < 10 ? '0' + jm : jm;
+        const dd = jd < 10 ? '0' + jd : jd;
+        const hh = now.getHours() < 10 ? '0' + now.getHours() : now.getHours();
+        const min = now.getMinutes() < 10 ? '0' + now.getMinutes() : now.getMinutes();
+        const sec = now.getSeconds() < 10 ? '0' + now.getSeconds() : now.getSeconds();
+        return `${jy}${mm}${dd}_${hh}${min}${sec}`;
+    } catch (e) {
+        console.error("Backup timestamp computation error:", e);
+        return `${Date.now()}`;
+    }
+}
+
 // --- NEW UTILITY: Add exact days to Jalali Date Safely ---
 function addDaysToJalali(dateStr, days) {
     if (!dateStr || isNaN(days)) return dateStr;
@@ -175,27 +228,27 @@ function toEnglishDigits(str) {
 // per render (O(visits)), then each row does an O(1) Map lookup — same exact results,
 // just computed once instead of once per row.
 
-// Equivalent to `visits.filter(v => v.patientId === id)[0]` — first match in array order.
-function buildFirstVisitMap(visits) {
-    const map = new Map();
-    visits.forEach(v => {
-        if (!map.has(v.patientId)) map.set(v.patientId, v);
-    });
-    return map;
-}
-
 // Equivalent to `visits.filter(v => v.patientId === id).sort((a,b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id))[0]`
-// — the visit with the latest date (ties broken by the lexicographically greatest id).
+// — the visit with the latest date (ties broken by the lexicographically greatest id), computed in O(N) single pass.
 function buildLatestVisitMap(visits) {
     const map = new Map();
-    const cmp = (a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id);
+    if (!Array.isArray(visits)) return map;
+    const cmp = (a, b) => String(b.date || '').localeCompare(String(a.date || ''))
+        || String(b.id || '').localeCompare(String(a.id || ''));
     visits.forEach(v => {
+        if (!v || !v.patientId) return;
         const current = map.get(v.patientId);
         if (!current || cmp(v, current) < 0) {
             map.set(v.patientId, v);
         }
     });
     return map;
+}
+
+// Legacy alias kept for backward compatibility; always resolves to the latest visit by date
+// independent of the underlying storage iteration order (SQLite rowid ASC vs in-memory unshift).
+function buildFirstVisitMap(visits) {
+    return buildLatestVisitMap(visits);
 }
 
 // --- NEW UTILITY: Normalize identifier values (National ID / Phone) to a clean,
@@ -252,6 +305,21 @@ function escapeHTML(str) {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#039;');
+}
+
+// --- NEW UTILITY: CSV Formula Injection & RFC-4180 Escaping (SEC-004) ---
+// Neutralizes spreadsheet formula triggers (=, +, -, @, tab, CR) by prefixing a single quote
+// so Excel/LibreOffice treat the cell as literal text, and escapes quotes/delimiters/newlines.
+function escapeCSVField(val) {
+    if (val === null || val === undefined) return '""';
+    let str = String(val);
+    if (/^[ \t\r]*[=+\-@]|^[\t\r]/.test(str)) {
+        str = "'" + str;
+    }
+    if (str.includes('"') || str.includes(',') || str.includes(';') || str.includes('\n') || str.includes('\r')) {
+        str = '"' + str.replace(/"/g, '""') + '"';
+    }
+    return str;
 }
 
 // --- منطق مرکزی واحد دوز دارویی (Root-cause fix: تنها محل تعیین واحد دوز در کل برنامه) ---
@@ -338,20 +406,21 @@ function bindDigitConverters() {
 // Calculate Shamsi Age relative to exact current Shamsi date (Down to Year, Month and Day)
 function calculateShamsiAge(birthdateStr) {
     if (!birthdateStr) return '';
-    const parts = birthdateStr.split('/');
+    const cleanStr = toEnglishDigits(String(birthdateStr)).trim();
+    const parts = cleanStr.split('/');
     if (parts.length !== 3) return '';
 
-    const bYear = parseInt(parts[0]);
-    const bMonth = parseInt(parts[1]);
-    const bDay = parseInt(parts[2]);
+    const bYear = parseInt(parts[0], 10);
+    const bMonth = parseInt(parts[1], 10);
+    const bDay = parseInt(parts[2], 10);
 
     if (isNaN(bYear) || isNaN(bMonth) || isNaN(bDay)) return '';
 
     const todayStr = getShamsiToday(); // Current date, e.g., "1405/03/16"
     const todayParts = todayStr.split('/');
-    const cYear = parseInt(todayParts[0]);
-    const cMonth = parseInt(todayParts[1]);
-    const cDay = parseInt(todayParts[2]);
+    const cYear = parseInt(todayParts[0], 10);
+    const cMonth = parseInt(todayParts[1], 10);
+    const cDay = parseInt(todayParts[2], 10);
 
     let age = cYear - bYear;
     // If current month is less than birth month, or months are equal but current day is less than birth day
@@ -367,8 +436,14 @@ function calculateShamsiAge(birthdateStr) {
 // به‌جای آن، هر بار وضعیت واقعی مودال‌ها در DOM بررسی می‌شود: اگر حتی یک مودال باز باشد
 // قفل می‌ماند، وگرنه اسکرول آزاد می‌شود.
 function syncBackgroundScrollLock() {
-    const anyModalOpen = Array.from(document.querySelectorAll('.fixed.inset-0[id$="-modal"]'))
-        .some(el => !el.classList.contains('hidden'));
+    const modals = Array.from(document.querySelectorAll('.fixed.inset-0[id$="-modal"]'));
+    modals.forEach(el => {
+        if (typeof el.getAttribute === 'function' && !el.getAttribute('role')) {
+            el.setAttribute('role', 'dialog');
+            el.setAttribute('aria-modal', 'true');
+        }
+    });
+    const anyModalOpen = modals.some(el => !el.classList.contains('hidden'));
     const mainEl = document.querySelector('main');
     if (!mainEl) return;
     if (anyModalOpen) {
@@ -383,6 +458,45 @@ function syncBackgroundScrollLock() {
 // نام‌های قدیمی حفظ شده‌اند تا همه‌ی فراخوانی‌های موجود بدون تغییر کار کنند.
 function lockBackgroundScroll() { syncBackgroundScrollLock(); }
 function unlockBackgroundScroll() { syncBackgroundScrollLock(); }
+
+// UX-001: بستن بالاترین مودال باز با کلید Escape (به ترتیب اولویت لایه z-index)
+const MODAL_ESCAPE_STACK = [
+    { id: 'custom-alert-modal', close: () => closeCustomAlert() },
+    { id: 'custom-confirm-modal', close: () => closeCustomConfirm(false) },
+    { id: 'merge-review-modal', close: () => typeof closeMergeReviewModal === 'function' && closeMergeReviewModal() },
+    { id: 'merge-mode-modal', close: () => typeof closeMergeModeModal === 'function' && closeMergeModeModal() },
+    { id: 'print-preview-modal', close: () => typeof closePrintPreview === 'function' && closePrintPreview() },
+    { id: 'print-sections-modal', close: () => typeof closePrintSectionsModal === 'function' && closePrintSectionsModal() },
+    { id: 'random-sample-modal', close: () => typeof closeRandomSampleModal === 'function' && closeRandomSampleModal() },
+    { id: 'visit-modal', close: () => typeof closeVisitModal === 'function' && closeVisitModal() },
+    { id: 'dispense-modal', close: () => typeof closeDispenseModal === 'function' && closeDispenseModal() },
+    { id: 'deactivate-modal', close: () => typeof closeDeactivateModal === 'function' && closeDeactivateModal() },
+    { id: 'system-not-registered-modal', close: () => typeof closeSystemNotRegisteredModal === 'function' && closeSystemNotRegisteredModal() },
+    { id: 'no-nationalid-modal', close: () => typeof closeNoNationalIdModal === 'function' && closeNoNationalIdModal() },
+    { id: 'excel-export-modal', close: () => typeof closeExcelExportModal === 'function' && closeExcelExportModal() },
+    { id: 'opium-delivery-modal', close: () => typeof closeOpiumDeliveryModal === 'function' && closeOpiumDeliveryModal() },
+    { id: 'opium-add-modal', close: () => typeof closeOpiumAddModal === 'function' && closeOpiumAddModal() },
+    { id: 'opium-periods-modal', close: () => typeof closeOpiumPeriodsModal === 'function' && closeOpiumPeriodsModal() },
+    { id: 'opium-print-cols-modal', close: () => typeof closeOpiumPrintColsModal === 'function' && closeOpiumPrintColsModal() },
+    { id: 'details-modal', close: () => typeof closeDetailsModal === 'function' && closeDetailsModal() }
+];
+
+function handleGlobalEscapeKey(event) {
+    if (!event || event.key !== 'Escape') return false;
+    for (const entry of MODAL_ESCAPE_STACK) {
+        const el = document.getElementById(entry.id);
+        if (el && el.classList && !el.classList.contains('hidden')) {
+            if (typeof event.preventDefault === 'function') event.preventDefault();
+            entry.close();
+            return true;
+        }
+    }
+    return false;
+}
+
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('keydown', handleGlobalEscapeKey);
+}
 
 // Premium alert replacement
 function showCustomAlert(title, message) {

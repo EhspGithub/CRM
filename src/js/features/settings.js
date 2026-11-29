@@ -55,14 +55,17 @@ function saveStaffMember(type, index) {
         if (type === 'psychologists') {
             if (p.counselor === oldName) {
                 p.counselor = inputVal;
+                dbPutRecord('patients', p);
             }
         }
     });
 
     window.visits.forEach(v => {
         if (type === 'doctors') {
-            if (v.physician === oldName) { v.physician = inputVal; dbPutRecord('visits', v); }
-            if (v.recordedBy === oldName) { v.recordedBy = inputVal; dbPutRecord('visits', v); }
+            let visitChanged = false;
+            if (v.physician === oldName) { v.physician = inputVal; visitChanged = true; }
+            if (v.recordedBy === oldName) { v.recordedBy = inputVal; visitChanged = true; }
+            if (visitChanged) dbPutRecord('visits', v);
         }
     });
 

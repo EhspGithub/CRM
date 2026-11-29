@@ -197,8 +197,11 @@ function campCardHTML(p) {
 }
 
 // 2. PATIENT ADMISSION / INTAKE FORM
+let isPatientFormSubmitBusy = false;
+
 function handleFormSubmit(event) {
     event.preventDefault();
+    if (isPatientFormSubmitBusy) return;
 
     const birthdate = document.getElementById('p-birthdate').value;
     const nationalId = normalizeIdentifierValue(document.getElementById('p-nationalId').value);
@@ -255,6 +258,8 @@ function handleFormSubmit(event) {
         return;
     }
 
+    isPatientFormSubmitBusy = true;
+    try {
     const editingPatient = isEdit ? window.patients.find(p => p.id === isEdit) : null;
 
     const patientPayload = {
@@ -325,20 +330,86 @@ function handleFormSubmit(event) {
     dbPutRecord('patients', patientPayload);
     triggerBackupReminder();
 
-    document.getElementById('patientForm').reset();
-    document.getElementById('form-edit-id').value = '';
-    document.getElementById('btn-submit-form').innerText = "ثبت";
-    document.getElementById('national-id-err').classList.add('hidden');
-    document.getElementById('national-id-dup-err').classList.add('hidden');
-    document.getElementById('p-code-dup-err').classList.add('hidden');
-    updateLastPatientCodeHint();
-
-    // Clear extra layout structures
-    document.getElementById('deactive-reason-container').classList.add('hidden');
+    resetPatientForm();
     switchTab('patients-list');
+    } finally {
+        isPatientFormSubmitBusy = false;
+    }
+}
+
+function resetPatientForm() {
+    const form = document.getElementById('patientForm');
+    if (form && typeof form.reset === 'function') form.reset();
+
+    const editIdEl = document.getElementById('form-edit-id');
+    if (editIdEl) editIdEl.value = '';
+
+    const submitBtn = document.getElementById('btn-submit-form');
+    if (submitBtn) submitBtn.innerText = "ثبت";
+
+    const titleEl = document.getElementById('patient-form-title-text');
+    if (titleEl) titleEl.innerText = "فرم پذیرش مددجو";
+
+    const badgeEl = document.getElementById('patient-form-badge');
+    if (badgeEl) badgeEl.innerText = "بخش پذیرش";
+
+    const cancelTopBtn = document.getElementById('btn-cancel-edit-top');
+    if (cancelTopBtn) cancelTopBtn.classList.add('hidden');
+
+    ['national-id-err', 'national-id-dup-err', 'p-code-dup-err', 'deactive-reason-container', 'other-substance-container'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el && el.classList) el.classList.add('hidden');
+    });
+
+    const admInput = document.getElementById('p-admissionDate');
+    if (admInput && typeof getShamsiToday === 'function') {
+        admInput.value = getShamsiToday();
+    }
+
+    if (typeof campMountAdmission === 'function') campMountAdmission(null);
+    if (typeof handleDrugDosageUnits === 'function') handleDrugDosageUnits('p-drug', 'p-dosage-container', 'p-dosage-unit');
+    if (typeof togglePriorityField === 'function') togglePriorityField('p-drug', 'p-priority-container');
+    if (typeof updateLastPatientCodeHint === 'function') updateLastPatientCodeHint();
+}
+
+function cancelPatientEditMode() {
+    const editIdEl = document.getElementById('form-edit-id');
+    const wasEditing = !!(editIdEl && editIdEl.value);
+    resetPatientForm();
+    if (typeof switchTab === 'function') {
+        switchTab(wasEditing ? 'patients-list' : 'dashboard');
+    }
 }
 
 // 3. PATIENTS DIRECTORY tab
+let patientSortState = { key: 'code', dir: 'asc' };
+
+function updatePatientSortIcons() {
+    const keys = ['code', 'fullName', 'currentDosage', 'lastVisit'];
+    keys.forEach(k => {
+        const icon = document.getElementById(`sort-icon-${k}`);
+        if (!icon) return;
+        if (patientSortState.key === k) {
+            icon.className = patientSortState.dir === 'asc'
+                ? 'fa-solid fa-sort-up text-teal-brand mr-1'
+                : 'fa-solid fa-sort-down text-teal-brand mr-1';
+        } else {
+            icon.className = 'fa-solid fa-sort text-slate-400 mr-1';
+        }
+    });
+}
+
+function sortPatientsDirectory(key) {
+    if (patientSortState.key === key) {
+        patientSortState.dir = patientSortState.dir === 'asc' ? 'desc' : 'asc';
+    } else {
+        patientSortState.key = key;
+        patientSortState.dir = 'asc';
+    }
+    updatePatientSortIcons();
+    filterDirectory(false);
+}
+
 function filterDirectory(resetPage = true) {
     const q = document.getElementById('search-m-query').value.toLowerCase();
     const substance = document.getElementById('search-m-substance').value;
@@ -366,9 +437,38 @@ function filterDirectory(resetPage = true) {
         return termMatch && subMatch && drugMatch && statusMatch && fileStatusMatch;
     });
 
-    // مرتب‌سازی صعودی: از کد کمتر در بالا به کد بیشتر در پایین
-    filtered.sort((a, b) => Number(a.code) - Number(b.code));
+    const dirMultiplier = patientSortState.dir === 'desc' ? -1 : 1;
+    const sortKey = patientSortState.key || 'code';
+    const latestVisitMapForSort = sortKey === 'lastVisit' && typeof buildLatestVisitMap === 'function'
+        ? buildLatestVisitMap(window.visits)
+        : null;
 
+    filtered.sort((a, b) => {
+        if (sortKey === 'fullName') {
+            const nameA = String(a.fullName || (a.name + ' ' + a.lastname) || '');
+            const nameB = String(b.fullName || (b.name + ' ' + b.lastname) || '');
+            return nameA.localeCompare(nameB, 'fa') * dirMultiplier;
+        }
+        if (sortKey === 'currentDosage') {
+            const doseA = parseFloat(a.currentDosage) || 0;
+            const doseB = parseFloat(b.currentDosage) || 0;
+            return (doseA - doseB) * dirMultiplier;
+        }
+        if (sortKey === 'lastVisit') {
+            const lvA = latestVisitMapForSort ? latestVisitMapForSort.get(a.id) : null;
+            const lvB = latestVisitMapForSort ? latestVisitMapForSort.get(b.id) : null;
+            const dateA = typeof normalizeShamsiKey === 'function'
+                ? normalizeShamsiKey((lvA && lvA.date) || a.admissionDate || '')
+                : String((lvA && lvA.date) || a.admissionDate || '');
+            const dateB = typeof normalizeShamsiKey === 'function'
+                ? normalizeShamsiKey((lvB && lvB.date) || b.admissionDate || '')
+                : String((lvB && lvB.date) || b.admissionDate || '');
+            return dateA.localeCompare(dateB) * dirMultiplier;
+        }
+        return (Number(a.code) - Number(b.code)) * dirMultiplier;
+    });
+
+    updatePatientSortIcons();
     tableState.patients.data = filtered;
     if (resetPage) tableState.patients.page = 1;
     renderPaginatedPatients();
@@ -430,9 +530,9 @@ function renderPaginatedPatients() {
         return 'bg-emerald-100/60 text-emerald-800';
     }
 
-    // PERFORMANCE: build the patientId -> visit lookup once for this render, instead of
+    // PERFORMANCE: build the patientId -> latest-visit lookup once for this render, instead of
     // re-scanning window.visits for every row below.
-    const firstVisitByPatient = buildFirstVisitMap(window.visits);
+    const latestVisitByPatient = buildLatestVisitMap(window.visits);
 
     paginatedData.forEach(p => {
         const tr = document.createElement('tr');
@@ -455,7 +555,7 @@ function renderPaginatedPatients() {
             : 'bg-transparent text-slate-500 border border-slate-300';
 
         // Fetch Last Visit
-        const lastVisit = firstVisitByPatient.get(p.id);
+        const lastVisit = latestVisitByPatient.get(p.id);
         const lastVisitDate = lastVisit ? lastVisit.date : p.admissionDate;
 
         const fileStatus = getPatientFileStatus(p);
@@ -486,11 +586,11 @@ function renderPaginatedPatients() {
             </td>
             <td class="p-2 text-center">
                 <div class="flex flex-col items-center gap-1">
-                    <select onchange="inlineUpdateStatus('${p.id}', this.value)" title="${p.status === 'غیرفعال' ? escapeHTML('علت غیرفعال‌سازی: ' + (p.deactiveReason || 'علت نامشخص') + (p.deactiveNotes ? ' — ' + p.deactiveNotes : '')) : 'وضعیت حضور (فعال / غیرفعال)'}" class="${statusClass} font-bold text-[10px] rounded-lg px-1.5 py-1 w-[65px] mx-auto block outline-none text-center cursor-pointer shadow-sm transition border-0 focus:ring-2 focus:ring-teal-brand/50">
+                    <select onchange="inlineUpdateStatus('${escapeHTML(p.id)}', this.value)" title="${p.status === 'غیرفعال' ? escapeHTML('علت غیرفعال‌سازی: ' + (p.deactiveReason || 'علت نامشخص') + (p.deactiveNotes ? ' — ' + p.deactiveNotes : '')) : 'وضعیت حضور (فعال / غیرفعال)'}" class="${statusClass} font-bold text-[10px] rounded-lg px-1.5 py-1 w-[65px] mx-auto block outline-none text-center cursor-pointer shadow-sm transition border-0 focus:ring-2 focus:ring-teal-brand/50">
                         <option value="فعال" ${(p.status === 'فعال' || p.status === 'فعال می‌باشد (در حال مراجعه / در راه)') ? 'selected' : ''} class="bg-white text-slate-800">فعال</option>
                         <option value="غیرفعال" ${p.status === 'غیرفعال' ? 'selected' : ''} class="bg-white text-slate-800">غیرفعال</option>
                     </select>
-                    <select onchange="inlineUpdateAttendance('${p.id}', this.value)" title="نظم حضور" class="${attClass} font-bold text-[10px] rounded-lg px-1.5 py-1 w-[65px] mx-auto block outline-none text-center cursor-pointer shadow-sm transition border-0 focus:ring-2 focus:ring-teal-brand/50">
+                    <select onchange="inlineUpdateAttendance('${escapeHTML(p.id)}', this.value)" title="نظم حضور" class="${attClass} font-bold text-[10px] rounded-lg px-1.5 py-1 w-[65px] mx-auto block outline-none text-center cursor-pointer shadow-sm transition border-0 focus:ring-2 focus:ring-teal-brand/50">
                         <option value="منظم" ${p.attendance === 'منظم' ? 'selected' : ''} class="bg-white text-slate-800">منظم</option>
                         <option value="نامنظم" ${p.attendance === 'نامنظم' ? 'selected' : ''} class="bg-white text-slate-800">نامنظم</option>
                         <option value="غیبت" ${p.attendance === 'غیبت' ? 'selected' : ''} class="bg-white text-slate-800">غیبت</option>
@@ -498,24 +598,24 @@ function renderPaginatedPatients() {
                 </div>
             </td>
             <td class="p-2 text-center">
-                <select onchange="inlineUpdateFileStatus('${p.id}', this.value)" title="محل پرونده" class="${fileStatusClass} font-bold text-[10px] rounded-lg px-1.5 py-1 w-[78px] mx-auto block outline-none text-center cursor-pointer shadow-sm transition focus:ring-2 focus:ring-teal-brand/50">
-                    ${FILE_STATUS_OPTIONS.map(opt => `<option value="${opt}" ${fileStatus === opt ? 'selected' : ''} class="bg-white text-slate-800">${opt}</option>`).join('')}
+                <select onchange="inlineUpdateFileStatus('${escapeHTML(p.id)}', this.value)" title="محل پرونده" class="${fileStatusClass} font-bold text-[10px] rounded-lg px-1.5 py-1 w-[78px] mx-auto block outline-none text-center cursor-pointer shadow-sm transition focus:ring-2 focus:ring-teal-brand/50">
+                    ${FILE_STATUS_OPTIONS.map(opt => `<option value="${escapeHTML(opt)}" ${fileStatus === opt ? 'selected' : ''} class="bg-white text-slate-800">${escapeHTML(opt)}</option>`).join('')}
                 </select>
             </td>
             <td class="p-2 text-center">
                 <div class="flex flex-col items-center gap-1">
-                    <select onchange="inlineUpdateSystemRegistered('${p.id}', this.value)" title="ثبت در سامانه" class="${sysClass} font-bold text-[10px] rounded-lg px-1.5 py-1 w-[65px] mx-auto block outline-none text-center cursor-pointer shadow-sm transition focus:ring-2 focus:ring-teal-brand/50">
+                    <select onchange="inlineUpdateSystemRegistered('${escapeHTML(p.id)}', this.value)" title="ثبت در سامانه" class="${sysClass} font-bold text-[10px] rounded-lg px-1.5 py-1 w-[65px] mx-auto block outline-none text-center cursor-pointer shadow-sm transition focus:ring-2 focus:ring-teal-brand/50">
                         <option value="بله" ${(p.systemRegistered || 'خیر') === 'بله' ? 'selected' : ''} class="bg-white text-slate-800">بله</option>
                         <option value="خیر" ${(p.systemRegistered || 'خیر') === 'خیر' ? 'selected' : ''} class="bg-white text-slate-800">خیر</option>
                     </select>
-                    ${(p.systemRegistered || 'خیر') === 'خیر' ? `<button type="button" onclick="openSystemNotRegisteredModal('${p.id}')" class="text-[10px] text-amber-600 hover:text-amber-800 underline">${p.systemNotRegisteredReason ? 'ویرایش علت' : 'ثبت علت'}</button>` : ''}
+                    ${(p.systemRegistered || 'خیر') === 'خیر' ? `<button type="button" onclick="openSystemNotRegisteredModal('${escapeHTML(p.id)}')" class="text-[10px] text-amber-600 hover:text-amber-800 underline">${p.systemNotRegisteredReason ? 'ویرایش علت' : 'ثبت علت'}</button>` : ''}
                 </div>
             </td>
             <td class="p-4 text-slate-500 font-yekan font-bold">${toPersianDigits(lastVisitDate)}</td>
             <td class="p-4 text-center">
                 <div class="flex items-center justify-center space-x-1.5 space-x-reverse">
-                    <button onclick="openDetailsModal('${p.id}')" class="p-1.5 bg-teal-brand/10 text-teal-brand hover:bg-teal-brand hover:text-white rounded-lg transition" title="شرح پرونده"><i class="fa-solid fa-eye text-xs"></i></button>
-                    <button onclick="deletePatientRecord('${p.id}')" class="p-1.5 bg-red-100 text-red-600 hover:bg-red-600 hover:text-white rounded-lg transition" title="حذف پرونده"><i class="fa-solid fa-trash-can text-xs"></i></button>
+                    <button onclick="openDetailsModal('${escapeHTML(p.id)}')" class="p-1.5 bg-teal-brand/10 text-teal-brand hover:bg-teal-brand hover:text-white rounded-lg transition" title="شرح پرونده"><i class="fa-solid fa-eye text-xs"></i></button>
+                    <button onclick="deletePatientRecord('${escapeHTML(p.id)}')" class="p-1.5 bg-red-100 text-red-600 hover:bg-red-600 hover:text-white rounded-lg transition" title="حذف پرونده"><i class="fa-solid fa-trash-can text-xs"></i></button>
                 </div>
             </td>
         `;
@@ -706,7 +806,7 @@ function inlineUpdateInsurance(id, value) {
             id: crypto.randomUUID(),
             patientId: id,
             insuranceStatus: value,
-            date: new Date().toLocaleDateString('fa-IR'),
+            date: getShamsiToday(),
             recordedBy: "دکتر حسن‌پور"
         };
         window.insuranceHistory.unshift(newInsLog);
@@ -969,7 +1069,14 @@ function triggerEditMode(id) {
 
     // Header title update to reflect edit mode
     document.getElementById('btn-submit-form').innerText = "بروزرسانی نهایی پرونده";
-    switchTab('add-patient');
+    const titleEl = document.getElementById('patient-form-title-text');
+    if (titleEl) titleEl.innerText = `ویرایش پرونده: ${p.fullName || (p.name + ' ' + p.lastname)}`;
+    const badgeEl = document.getElementById('patient-form-badge');
+    if (badgeEl) badgeEl.innerText = "حالت ویرایش";
+    const cancelTopBtn = document.getElementById('btn-cancel-edit-top');
+    if (cancelTopBtn) cancelTopBtn.classList.remove('hidden');
+
+    switchTab('add-patient', true);
 }
 
 function deletePatientRecord(id) {
@@ -1078,8 +1185,8 @@ function renderPaginatedVisits() {
             <td class="p-4"><span class="px-2.5 py-1 rounded text-[10px] font-bold ${p.attendance === 'منظم' ? 'bg-emerald-100 text-emerald-800' : p.attendance === 'نامنظم' ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-800'}">${escapeHTML(p.attendance)}</span></td>
             <td class="p-4 text-center">
                 <div class="flex items-center justify-center space-x-1.5 space-x-reverse">
-                    <button onclick="openVisitModal('${p.id}')" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg font-bold hover:bg-emerald-700 transition" title="ثبت ویزیت جدید"><i class="fa-solid fa-plus ml-1 text-[9px]"></i> ویزیت جدید</button>
-                    <button onclick="openDetailsModal('${p.id}', 'visits')" class="px-3 py-1.5 bg-slate-200 text-slate-700 rounded-lg hover:bg-slate-300 transition" title="مشاهده تاریخچه ویزیت">سوابق درمانی</button>
+                    <button onclick="openVisitModal('${escapeHTML(p.id)}')" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg font-bold hover:bg-emerald-700 transition" title="ثبت ویزیت جدید"><i class="fa-solid fa-plus ml-1 text-[9px]"></i> ویزیت جدید</button>
+                    <button onclick="openDetailsModal('${escapeHTML(p.id)}', 'visits')" class="px-3 py-1.5 bg-slate-200 text-slate-700 rounded-lg hover:bg-slate-300 transition" title="مشاهده تاریخچه ویزیت">سوابق درمانی</button>
                 </div>
             </td>
         `;

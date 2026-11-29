@@ -213,8 +213,11 @@ window.calculateNextDispenseVisit = function() {
     daysCalculatedSpan.innerText = `${toPersianDigits(days)} روز دیگر`;
 }
 
+let isDispenseSubmitBusy = false;
+
 window.handleDispenseSubmit = function(event) {
     event.preventDefault();
+    if (isDispenseSubmitBusy) return;
 
     const pId = document.getElementById('dispense-patient-id').value;
     const dispenseDate = document.getElementById('dispense-date').value;
@@ -228,30 +231,35 @@ window.handleDispenseSubmit = function(event) {
 
     const patientIndex = window.patients.findIndex(pat => pat.id === pId);
     if (patientIndex > -1) {
-        const patient = window.patients[patientIndex];
+        isDispenseSubmitBusy = true;
+        try {
+            const patient = window.patients[patientIndex];
 
-        // ذخیره تاریخ آخرین ارائه دارو روی پرونده بیمار
-        patient.lastDispenseDate = dispenseDate;
+            // ذخیره تاریخ آخرین ارائه دارو روی پرونده بیمار
+            patient.lastDispenseDate = dispenseDate;
 
-        // افزودن لاگ ارائه دارو به آرایه تاریخچه
-        patient.dispenseHistory = patient.dispenseHistory || [];
-        patient.dispenseHistory.unshift({
-            id: crypto.randomUUID(),
-            date: dispenseDate,
-            drug: drug,
-            quantity: quantity,
-            nextVisit: nextVisit,
-            recipient: recipient,
-            companion: companion,
-            recordedBy: window.staff?.doctors?.[0] || "سیستم"
-        });
+            // افزودن لاگ ارائه دارو به آرایه تاریخچه
+            patient.dispenseHistory = patient.dispenseHistory || [];
+            patient.dispenseHistory.unshift({
+                id: crypto.randomUUID(),
+                date: dispenseDate,
+                drug: drug,
+                quantity: quantity,
+                nextVisit: nextVisit,
+                recipient: recipient,
+                companion: companion,
+                recordedBy: window.staff?.doctors?.[0] || "سیستم"
+            });
 
-        dbPutRecord('patients', patient);
-        triggerBackupReminder();
+            dbPutRecord('patients', patient);
+            triggerBackupReminder();
 
-        showToast("ثبت ارائه دارو با موفقیت انجام شد و در تاریخچه پرونده ذخیره گردید.");
-        closeDispenseModal();
-        renderDispenseList(); // رفرش جدول برای نمایش تاریخ جدید
+            showToast("ثبت ارائه دارو با موفقیت انجام شد و در تاریخچه پرونده ذخیره گردید.");
+            closeDispenseModal();
+            renderDispenseList(); // رفرش جدول برای نمایش تاریخ جدید
+        } finally {
+            isDispenseSubmitBusy = false;
+        }
     }
 }
 
@@ -372,8 +380,8 @@ function renderModalTabBody() {
         if (isModalEditMode) {
             // RENDER INLINE EDITABLE FORM INSIDE MODAL WORKSPACE
             let counselorOptionsHTML = ``;
-            window.staff.psychologists.forEach(psy => {
-                counselorOptionsHTML += `<option value="${psy}" ${p.counselor === psy ? 'selected' : ''}>${psy}</option>`;
+            (window.staff.psychologists || []).forEach(psy => {
+                counselorOptionsHTML += `<option value="${escapeHTML(psy)}" ${p.counselor === psy ? 'selected' : ''}>${escapeHTML(psy)}</option>`;
             });
 
             body.innerHTML = `
@@ -389,20 +397,20 @@ function renderModalTabBody() {
                     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
                         <div>
                             <label class="block font-bold mb-1">کد پرونده <span class="text-red-500">*</span></label>
-                            <input type="number" id="m-p-code" data-patient-id="${p.id}" oninput="validateQuickEditCodeField(this)" required class="w-full px-3 py-1.5 border rounded-xl outline-none focus:border-teal-brand font-yekan" value="${p.code}">
+                            <input type="number" id="m-p-code" data-patient-id="${escapeHTML(p.id)}" oninput="validateQuickEditCodeField(this)" required class="w-full px-3 py-1.5 border rounded-xl outline-none focus:border-teal-brand font-yekan" value="${escapeHTML(p.code)}">
                             <span id="m-p-code-dup-err" class="text-[10px] text-red-500 hidden mt-1 block font-bold">این کد پرونده قبلاً برای بیمار دیگری ثبت شده است!</span>
                         </div>
                         <div>
                             <label class="block font-bold mb-1">نام و نام خانوادگی <span class="text-red-500">*</span></label>
-                            <input type="text" id="m-p-fullName" required class="w-full px-3 py-1.5 border rounded-xl outline-none focus:border-teal-brand" value="${p.fullName || (p.name + ' ' + p.lastname)}">
+                            <input type="text" id="m-p-fullName" required class="w-full px-3 py-1.5 border rounded-xl outline-none focus:border-teal-brand" value="${escapeHTML(p.fullName || (p.name + ' ' + p.lastname))}">
                         </div>
                         <div>
                             <label class="block font-bold mb-1">کد ملی <span class="text-slate-400 font-normal text-[10px]">(اختیاری)</span></label>
-                            <input type="text" id="m-p-nationalId" maxlength="10" class="w-full px-3 py-1.5 border rounded-xl outline-none focus:border-teal-brand font-yekan tracking-wider" value="${p.nationalId || ''}">
+                            <input type="text" id="m-p-nationalId" maxlength="10" class="w-full px-3 py-1.5 border rounded-xl outline-none focus:border-teal-brand font-yekan tracking-wider" value="${escapeHTML(p.nationalId || '')}">
                         </div>
                         <div>
                             <label class="block font-bold mb-1">تاریخ تولد شمسی <span class="text-red-500">*</span></label>
-                            <input type="text" id="m-p-birthdate" data-jdp required class="w-full px-3 py-1.5 border rounded-xl outline-none text-center focus:border-teal-brand font-yekan" value="${p.birthdate}">
+                            <input type="text" id="m-p-birthdate" data-jdp required class="w-full px-3 py-1.5 border rounded-xl outline-none text-center focus:border-teal-brand font-yekan" value="${escapeHTML(p.birthdate || '')}">
                         </div>
                         <div>
                             <label class="block font-bold mb-1">شماره تماس اضطراری <span class="text-red-500">*</span></label>
@@ -413,7 +421,7 @@ function renderModalTabBody() {
                     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
                         <div>
                             <label class="block font-bold mb-1">تاریخ پذیرش <span class="text-red-500">*</span></label>
-                            <input type="text" id="m-p-admissionDate" data-jdp required class="w-full px-3 py-1.5 border rounded-xl outline-none text-center focus:border-teal-brand font-yekan" value="${p.admissionDate}">
+                            <input type="text" id="m-p-admissionDate" data-jdp required class="w-full px-3 py-1.5 border rounded-xl outline-none text-center focus:border-teal-brand font-yekan" value="${escapeHTML(p.admissionDate || '')}">
                         </div>
                         <div>
                             <label class="block font-bold mb-1">سن <span class="text-red-500">*</span></label>
@@ -439,7 +447,7 @@ function renderModalTabBody() {
                         </div>
                         <div>
                             <label class="block font-bold mb-1">عنوان شغل</label>
-                            <input type="text" id="m-p-job" class="w-full px-3 py-1.5 border rounded-xl outline-none focus:border-teal-brand" value="${p.job || ''}">
+                            <input type="text" id="m-p-job" class="w-full px-3 py-1.5 border rounded-xl outline-none focus:border-teal-brand" value="${escapeHTML(p.job || '')}">
                         </div>
                         <div>
                             <label class="block font-bold mb-1">مشاور (روانشناس) <span class="text-red-500">*</span></label>
@@ -470,11 +478,11 @@ function renderModalTabBody() {
                         </div>
                         <div>
                             <label class="block font-bold mb-1">سن شروع مصرف (سال)</label>
-                            <input type="number" id="m-p-startAge" class="w-full px-3 py-1.5 border rounded-xl outline-none font-yekan" value="${p.startAge || ''}">
+                            <input type="number" id="m-p-startAge" class="w-full px-3 py-1.5 border rounded-xl outline-none font-yekan" value="${escapeHTML(p.startAge || '')}">
                         </div>
                         <div>
                             <label class="block font-bold mb-1">مدت مصرف (سال)</label>
-                            <input type="number" id="m-p-duration" class="w-full px-3 py-1.5 border rounded-xl outline-none font-yekan" value="${p.duration || ''}">
+                            <input type="number" id="m-p-duration" class="w-full px-3 py-1.5 border rounded-xl outline-none font-yekan" value="${escapeHTML(p.duration || '')}">
                         </div>
                         <div>
                             <label class="block font-bold mb-1">سوابق ترک قبلی</label>
@@ -506,7 +514,7 @@ function renderModalTabBody() {
                         <div id="m-initial-dosage-container">
                             <label class="block font-bold mb-1">دوز دارویی اولیه <span class="text-red-500">*</span></label>
                             <div class="relative rounded-xl shadow-sm">
-                                <input type="number" id="m-p-initialDosage" step="0.1" class="w-full px-3 py-1.5 border rounded-xl outline-none font-yekan" value="${p.initialDosage || 0}">
+                                <input type="number" id="m-p-initialDosage" step="0.1" class="w-full px-3 py-1.5 border rounded-xl outline-none font-yekan" value="${escapeHTML(p.initialDosage || 0)}">
                                 <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                                     <span id="m-initial-dosage-unit" class="text-[10px] text-gray-500 font-bold">واحد</span>
                                 </div>
@@ -542,7 +550,7 @@ function renderModalTabBody() {
                         <div id="m-dosage-container">
                             <label class="block font-bold mb-1">دوز دارویی فعلی <span class="text-red-500">*</span></label>
                             <div class="relative rounded-xl shadow-sm">
-                                <input type="number" id="m-p-dosage" step="0.1" class="w-full px-3 py-1.5 border rounded-xl outline-none font-yekan" value="${p.currentDosage || 0}">
+                                <input type="number" id="m-p-dosage" step="0.1" class="w-full px-3 py-1.5 border rounded-xl outline-none font-yekan" value="${escapeHTML(p.currentDosage || 0)}">
                                 <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                                     <span id="m-dosage-unit" class="text-[10px] text-gray-500 font-bold">واحد</span>
                                 </div>
@@ -752,7 +760,7 @@ function renderModalTabBody() {
 
                                     <div class="p-1.5 bg-slate-50/50 rounded-xl border border-slate-100 hover:bg-slate-50 transition flex flex-col justify-center">
                                         <span class="text-[10px] text-slate-400 font-bold block mb-0.5">وضعیت خانوادگی و اشتغال</span>
-                                        <span class="font-bold text-slate-800 text-[11px]">${p.marital} <span class="text-slate-300 mx-1">/</span> ${p.employment}</span>
+                                        <span class="font-bold text-slate-800 text-[11px]">${escapeHTML(p.marital)} <span class="text-slate-300 mx-1">/</span> ${escapeHTML(p.employment)}</span>
                                     </div>
 
                                     <div class="p-1.5 bg-teal-50/30 rounded-xl border border-teal-100/50 flex flex-col justify-center">
@@ -802,7 +810,7 @@ function renderModalTabBody() {
 
                             <div class="p-1.5 ${attendanceColor} rounded-xl border flex flex-col justify-center">
                                 <span class="text-[10px] opacity-80 font-bold block mb-0.5">نظم حضور</span>
-                                <span class="font-extrabold text-[10px]">${p.attendance}</span>
+                                <span class="font-extrabold text-[10px]">${escapeHTML(p.attendance)}</span>
                             </div>
 
                             <!-- Row 2: Current Drug & Initial Drug -->
@@ -889,7 +897,7 @@ function renderModalTabBody() {
             if (v.addictionTest) testBadges += `<span class="px-2 py-0.5 bg-purple-100 text-purple-700 border border-purple-200 rounded text-[9px] ml-1 shadow-sm">درخواست تست اعتیاد</span>`;
             if (v.testResult) {
                 const resColor = v.testResult === 'منفی' ? 'bg-emerald-100 text-emerald-700 border-emerald-200' : 'bg-rose-100 text-rose-700 border-rose-200';
-                testBadges += `<span class="px-2 py-0.5 ${resColor} border rounded text-[9px] shadow-sm font-bold">تست ${v.testResult}</span>`;
+                testBadges += `<span class="px-2 py-0.5 ${resColor} border rounded text-[9px] shadow-sm font-bold">تست ${escapeHTML(v.testResult)}</span>`;
             }
 
             listHTML += `
@@ -904,10 +912,10 @@ function renderModalTabBody() {
                         ${testBadges ? `<div class="flex flex-wrap gap-1 mt-1">${testBadges}</div>` : ''}
                         <p class="text-xs text-slate-600 leading-relaxed text-justify bg-white p-3 rounded-xl border border-slate-100">${escapeHTML(v.notes)}</p>
                         <div class="flex justify-end gap-2 pt-2 border-t border-slate-200/50">
-                            <button onclick="editVisitRecord('${v.id}')" class="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-600 rounded-lg text-[10px] font-bold transition flex items-center gap-1">
+                            <button onclick="editVisitRecord('${escapeHTML(v.id)}')" class="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-600 rounded-lg text-[10px] font-bold transition flex items-center gap-1">
                                 <i class="fa-solid fa-pen text-[9px]"></i> ویرایش ویزیت
                             </button>
-                            <button onclick="deleteVisitRecord('${v.id}')" class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg text-[10px] font-bold transition flex items-center gap-1">
+                            <button onclick="deleteVisitRecord('${escapeHTML(v.id)}')" class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg text-[10px] font-bold transition flex items-center gap-1">
                                 <i class="fa-solid fa-trash-can text-[9px]"></i> حذف ویزیت
                             </button>
                         </div>
@@ -1239,9 +1247,13 @@ function toggleReviewDeficiencySection() {
     }
 }
 
+let isReviewSubmitBusy = false;
+let isModalInlineSaveBusy = false;
+
 // Handle submission of a new patient file review record
 window.handleInlineReviewSubmit = function(event) {
     event.preventDefault();
+    if (isReviewSubmitBusy) return;
     const p = activePatientForModal;
     if (!p) return;
 
@@ -1256,51 +1268,57 @@ window.handleInlineReviewSubmit = function(event) {
         return;
     }
 
-    const currentReviewer = window.settings.chiefDoctorName || (window.staff.doctors && window.staff.doctors[0]) || "دکتر حسن‌پور";
-    const currentDate = getShamsiToday();
-    const currentTime = new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
+    isReviewSubmitBusy = true;
+    try {
+        const currentReviewer = window.settings.chiefDoctorName || (window.staff.doctors && window.staff.doctors[0]) || "دکتر حسن‌پور";
+        const currentDate = getShamsiToday();
+        const currentTime = new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
 
-    const reviewPayload = {
-        id: crypto.randomUUID(),
-        patientId: p.id,
-        patientName: p.fullName || (p.name + ' ' + p.lastname),
-        date: currentDate,
-        reviewer: currentReviewer,
-        isComplete: isComplete,
-        deficiencies: isComplete ? [] : deficiencies,
-        notes: document.getElementById('review-notes').value,
-        recordedBy: currentReviewer
-    };
+        const reviewPayload = {
+            id: crypto.randomUUID(),
+            patientId: p.id,
+            patientName: p.fullName || (p.name + ' ' + p.lastname),
+            date: currentDate,
+            reviewer: currentReviewer,
+            isComplete: isComplete,
+            deficiencies: isComplete ? [] : deficiencies,
+            notes: document.getElementById('review-notes').value,
+            recordedBy: currentReviewer
+        };
 
-    window.patientReviews.unshift(reviewPayload);
-    dbPutRecord('patientReviews', reviewPayload);
+        window.patientReviews.unshift(reviewPayload);
+        dbPutRecord('patientReviews', reviewPayload);
 
-    // Also register this review in the patient's audit trail (تغییرات پرونده)
-    const auditPayload = {
-        id: crypto.randomUUID(),
-        timestamp: Date.now(),
-        patientId: p.id,
-        fieldName: "بررسی پرونده",
-        oldValue: "-",
-        newValue: isComplete ? "بررسی پرونده انجام شد (کامل)" : "بررسی پرونده انجام شد (ناقص)",
-        date: currentDate,
-        time: currentTime,
-        recordedBy: currentReviewer
-    };
-    window.auditLogs.unshift(auditPayload);
-    dbPutRecord('auditLogs', auditPayload);
+        // Also register this review in the patient's audit trail (تغییرات پرونده)
+        const auditPayload = {
+            id: crypto.randomUUID(),
+            timestamp: Date.now(),
+            patientId: p.id,
+            fieldName: "بررسی پرونده",
+            oldValue: "-",
+            newValue: isComplete ? "بررسی پرونده انجام شد (کامل)" : "بررسی پرونده انجام شد (ناقص)",
+            date: currentDate,
+            time: currentTime,
+            recordedBy: currentReviewer
+        };
+        window.auditLogs.unshift(auditPayload);
+        dbPutRecord('auditLogs', auditPayload);
 
-    triggerBackupReminder();
+        triggerBackupReminder();
 
-    // Re-render the active modal tab immediately to show newly added review
-    renderModalTabBody();
+        // Re-render the active modal tab immediately to show newly added review
+        renderModalTabBody();
 
-    showToast("بررسی پرونده با موفقیت ثبت شد.");
+        showToast("بررسی پرونده با موفقیت ثبت شد.");
+    } finally {
+        isReviewSubmitBusy = false;
+    }
 };
 
 // Inline Save Controller within Modal Workspace
 window.saveModalInlineChanges = function(event) {
     event.preventDefault();
+    if (isModalInlineSaveBusy) return;
     const p = activePatientForModal;
     if (!p) return;
 
@@ -1368,6 +1386,8 @@ window.saveModalInlineChanges = function(event) {
         return;
     }
 
+    isModalInlineSaveBusy = true;
+    try {
     // اولویت اپیوم یک فیلد اختیاری است و مانع ذخیره فرم نمی‌شود.
 
     const patName = p.fullName || (p.name + ' ' + p.lastname);
@@ -1386,6 +1406,8 @@ window.saveModalInlineChanges = function(event) {
     if (p.initialDosage !== formInitialDosage) logChange(p.id, "دوز دارویی اولیه", p.initialDosage, formInitialDosage);
     if ((p.initialPriority || '') !== formInitialPriority) logChange(p.id, "اولویت اپیوم (اولیه)", p.initialPriority || "-", formInitialPriority || "-");
     if (p.deactiveReason !== deReason) logChange(p.id, "علت غیرفعال‌سازی", p.deactiveReason || "-", deReason || "-");
+
+    const oldStatus = p.status;
 
     // Save payload changes directly to active in-memory object reference
     p.code = formCode;
@@ -1411,6 +1433,10 @@ window.saveModalInlineChanges = function(event) {
     p.initialPriority = formInitialPriority;
     p.status = formStatus;
 
+    if (oldStatus !== formStatus && typeof applyFileStatusRule === 'function') {
+        applyFileStatusRule(p, formStatus);
+    }
+
     // Set default attendance to absent if deactivated
     p.attendance = formStatus === 'غیرفعال' ? 'غیبت' : formAttendance;
     p.insurance = formInsurance;
@@ -1432,7 +1458,7 @@ window.saveModalInlineChanges = function(event) {
             id: crypto.randomUUID(),
             patientId: p.id,
             insuranceStatus: formInsurance,
-            date: new Date().toLocaleDateString('fa-IR'),
+            date: getShamsiToday(),
             recordedBy: "دکتر حسن‌پور"
         };
         window.insuranceHistory.unshift(newInsLog);
@@ -1459,5 +1485,8 @@ window.saveModalInlineChanges = function(event) {
     if (typeof renderOpiumPage === 'function' && document.getElementById('tab-opium') && !document.getElementById('tab-opium').classList.contains('hidden')) { try { renderOpiumPage(); } catch (e) {} }
 
     showToast("اطلاعات مراجع با موفقیت به صورت درجا و سریع بروزرسانی شد.");
+    } finally {
+        isModalInlineSaveBusy = false;
+    }
 };
 

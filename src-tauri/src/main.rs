@@ -73,6 +73,7 @@ fn init_sqlite(conn: &Connection) -> Result<(), rusqlite::Error> {
              updated_at INTEGER NOT NULL DEFAULT 0,
              PRIMARY KEY (store, id)
          );
+         CREATE INDEX IF NOT EXISTS idx_records_store_updated ON records (store, updated_at);
          CREATE TABLE IF NOT EXISTS meta (
              key TEXT PRIMARY KEY,
              value TEXT NOT NULL
@@ -255,6 +256,18 @@ fn main() {
                 path: db_path.to_string_lossy().into_owned(),
             });
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if matches!(
+                event,
+                tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
+            ) {
+                if let Some(state) = window.try_state::<DbState>() {
+                    if let Ok(conn) = state.conn.lock() {
+                        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+                    }
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             db_info,

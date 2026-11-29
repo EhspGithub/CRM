@@ -14,6 +14,7 @@ let autoSyncDirty = false;          // آیا از آخرین همگام‌سا�
 let autoSyncTimer = null;           // تایمر Debounce بعد از هر تغییر
 let autoSyncPermissionLost = false; // آیا اجازه‌ی پوشه در این نشست از دست رفته و نیاز به کلیک مجدد دارد؟
 let autoSyncIntervalStarted = false;
+let autoSyncInProgress = false;     // جلوگیری از هم‌پوشانی دو عملیات نوشتن هم‌زمان روی فایل
 
 function scheduleAutoSync() {
     clearTimeout(autoSyncTimer);
@@ -37,6 +38,11 @@ function startAutoSyncSafetyInterval() {
 async function performAutoSync() {
     if (!window.settings || !window.settings.autoSyncEnabled) return;
     if (!('showDirectoryPicker' in window)) return; // مرورگر پشتیبانی نمی‌کند
+    if (autoSyncInProgress) {
+        // اگر نوشتن قبلی هنوز در جریان است، پرچم dirty را حفظ کن تا پس از اتمام دوباره زمان‌بندی شود
+        autoSyncDirty = true;
+        return;
+    }
 
     const dirHandle = await getSavedBackupFolderHandle();
     if (!dirHandle) {
@@ -63,33 +69,46 @@ async function performAutoSync() {
         return;
     }
 
+    autoSyncInProgress = true;
+    // پیش از شروع I/O دیسک، وضعیت dirty را صفر می‌کنیم تا اگر در حین نوشتن تغییر جدیدی
+    // در برنامه رخ داد، پرچم دوباره true شود و از قلم نیفتد.
+    autoSyncDirty = false;
+
     try {
-        const dataStr = JSON.stringify(buildBackupPayload(), null, 4);
+        // استفاده از JSON فشرده (بدون فاصله‌گذاری ۴تایی) برای بهینه‌سازی سرعت سریال‌سازی و حجم فایل خودکار
+        const dataStr = JSON.stringify(buildBackupPayload());
         const fileHandle = await dirHandle.getFileHandle(AUTO_SYNC_FILENAME, { create: true });
         const writable = await fileHandle.createWritable();
         await writable.write(dataStr);
         await writable.close();
 
-        autoSyncDirty = false;
         autoSyncPermissionLost = false;
         setAutoSyncStatus('synced');
 
         // از آن‌جا که نسخه‌ی خودکار همین الان با موفقیت روی دیسک نوشته شد، دیگر نیازی به
-        // هشدار دستیِ «بکاپ بگیرید» نیست.
-        needsBackup = false;
-        clearTimeout(backupReminderTimeout);
-        const btn = document.getElementById('btn-export-backup');
-        if (btn) {
-            btn.classList.remove('text-amber-400', 'bg-amber-900/50', 'animate-pulse', 'ring-1', 'ring-amber-500');
-            btn.classList.add('text-teal-400', 'hover:bg-slate-700');
-            btn.title = "پشتیبان‌گیری دیتابیس (دانلود فایل)";
+        // هشدار دستیِ «بکاپ بگیرید» نیست (مگر این‌که در حین نوشتن تغییر جدیدی رخ داده باشد).
+        if (!autoSyncDirty) {
+            needsBackup = false;
+            clearTimeout(backupReminderTimeout);
+            const btn = document.getElementById('btn-export-backup');
+            if (btn) {
+                btn.classList.remove('text-amber-400', 'bg-amber-900/50', 'animate-pulse', 'ring-1', 'ring-amber-500');
+                btn.classList.add('text-teal-400', 'hover:bg-slate-700');
+                btn.title = "پشتیبان‌گیری دیتابیس (دانلود فایل)";
+            }
+            setSidebarBackupStatus(false);
         }
-        setSidebarBackupStatus(false);
     } catch (e) {
         console.error('Auto-sync write failed:', e);
+        autoSyncDirty = true;
         setAutoSyncStatus('error');
         highlightBackupButton();
         setSidebarBackupStatus(true);
+    } finally {
+        autoSyncInProgress = false;
+        if (autoSyncDirty && window.settings && window.settings.autoSyncEnabled) {
+            scheduleAutoSync();
+        }
     }
 }
 

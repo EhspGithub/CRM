@@ -1437,7 +1437,9 @@ function renderOpiumReport() {
 function opiumExportReportCSV() {
     const d = opReportData();
     if (!d.rows.length) { showToast('گزارشی برای خروجی گرفتن وجود ندارد.', 'warning'); return; }
-    const esc = v => { let s = v == null ? '' : String(v); if (/[",\n]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"'; return s; };
+    const esc = v => typeof escapeCSVField === 'function'
+        ? escapeCSVField(v == null ? '' : String(v))
+        : (() => { let s = v == null ? '' : String(v); if (/^[ \t\r]*[=+\-@]|^[\t\r]/.test(s)) s = "'" + s; if (/[",;\n\r]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"'; return s; })();
     const xc = d.cols.filter(c => !c.noExport);
     const lines = [xc.map(c => esc(c.l)).join(',')];
     d.rows.forEach(r => lines.push(xc.map(c => esc(c.csv(r))).join(',')));

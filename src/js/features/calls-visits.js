@@ -1,59 +1,106 @@
 // نسیم رهایی — پیگیری تلفنی و ویزیت‌ها
 // (اسکریپت کلاسیک؛ همه فایل‌های src/js به ترتیب فهرست index.html در یک دامنه سراسری اجرا می‌شوند)
 
+// Helper: Synchronizes patient's currentDrug, currentDosage, and currentPriority from the
+// chronologically latest visit (or falls back to initialDrug / initialDosage / initialPriority
+// if the patient has no visits left). Prevents backdated visits from overwriting newer protocols.
+function syncPatientCurrentProtocolFromVisits(patient) {
+    if (!patient) return;
+    const sortedVisits = (window.visits || [])
+        .filter(visit => visit && visit.patientId === patient.id)
+        .sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))
+            || String(b.id || '').localeCompare(String(a.id || '')));
+
+    const prevPriority = patient.currentPriority || '';
+    if (sortedVisits.length > 0) {
+        const latest = sortedVisits[0];
+        patient.currentDrug = latest.newDrug;
+        patient.currentDosage = latest.newDosage;
+        patient.currentPriority = latest.newDrug === 'اپیوم' ? (latest.newPriority || '') : '';
+    } else {
+        patient.currentDrug = patient.initialDrug;
+        patient.currentDosage = patient.initialDosage;
+        patient.currentPriority = patient.initialDrug === 'اپیوم' ? (patient.initialPriority || '') : '';
+    }
+
+    if (prevPriority !== (patient.currentPriority || '') && typeof logChange === 'function') {
+        logChange(patient.id, "اولویت اپیوم (ویزیت)", prevPriority || "-", patient.currentPriority || "-");
+    }
+    if (typeof opSyncMemberPriorityFromPatient === 'function') {
+        try { opSyncMemberPriorityFromPatient(patient.id, patient.currentPriority || ''); } catch (e) {}
+    }
+}
+
+let isCallSubmitBusy = false;
+let isVisitSubmitBusy = false;
+
 // 5. FOLLOWUP CALL DIALOG - INLINE HANDLER
 window.handleInlineCallSubmit = function(event) {
     event.preventDefault();
+    if (isCallSubmitBusy) return;
     const p = activePatientForModal;
     if (!p) return;
 
-    const currentDate = getShamsiToday();
-    const resultValue = document.getElementById('inline-call-result').value;
+    isCallSubmitBusy = true;
+    try {
+        const currentDate = getShamsiToday();
+        const resultValue = document.getElementById('inline-call-result').value;
 
-    const callPayload = {
-        id: crypto.randomUUID(),
-        patientId: p.id,
-        patientName: p.fullName || (p.name + ' ' + p.lastname),
-        date: currentDate,
-        result: resultValue,
-        notes: document.getElementById('inline-call-notes').value,
-        nextAction: document.getElementById('inline-call-next-action').value,
-        recordedBy: "دکتر حسن‌پور"
-    };
+        const callPayload = {
+            id: crypto.randomUUID(),
+            patientId: p.id,
+            patientName: p.fullName || (p.name + ' ' + p.lastname),
+            date: currentDate,
+            result: resultValue,
+            notes: document.getElementById('inline-call-notes').value,
+            nextAction: document.getElementById('inline-call-next-action').value,
+            recordedBy: "دکتر حسن‌پور"
+        };
 
-    window.contactLogs.unshift(callPayload);
-    dbPutRecord('contactLogs', callPayload);
+        window.contactLogs.unshift(callPayload);
+        dbPutRecord('contactLogs', callPayload);
 
-    // Align automated status change reasons perfectly
-    if (resultValue.includes('مراجعه به مرکز دیگر') || resultValue.includes('مراجه به مرکز دیگر')) {
-        p.status = 'غیرفعال';
-        p.deactiveReason = 'انتقال به مرکز دیگر';
-        p.deactiveNotes = 'پیگیری شده به صورت تلفنی و ارجاع به مرکز موازی.';
-        p.attendance = 'غیبت';
-    } else if (resultValue.includes('ترک درمان')) {
-        p.status = 'غیرفعال';
-        p.deactiveReason = 'انصراف از درمان';
-        p.deactiveNotes = 'قطع ارادی درمان گزارش شده در بررسی تلفنی.';
-        p.attendance = 'غیبت';
-    } else if (resultValue.includes('فوت')) {
-        p.status = 'غیرفعال';
-        p.deactiveReason = 'فوت';
-        p.deactiveNotes = 'گزارش فوت مراجع از جانب بستگان درجه یک در پیگیری تلفنی.';
-        p.attendance = 'غیبت';
+        // Align automated status change reasons perfectly
+        let deactivated = false;
+        if (resultValue.includes('مراجعه به مرکز دیگر') || resultValue.includes('مراجه به مرکز دیگر')) {
+            p.status = 'غیرفعال';
+            p.deactiveReason = 'انتقال به مرکز دیگر';
+            p.deactiveNotes = 'پیگیری شده به صورت تلفنی و ارجاع به مرکز موازی.';
+            p.attendance = 'غیبت';
+            deactivated = true;
+        } else if (resultValue.includes('ترک درمان')) {
+            p.status = 'غیرفعال';
+            p.deactiveReason = 'انصراف از درمان';
+            p.deactiveNotes = 'قطع ارادی درمان گزارش شده در بررسی تلفنی.';
+            p.attendance = 'غیبت';
+            deactivated = true;
+        } else if (resultValue.includes('فوت')) {
+            p.status = 'غیرفعال';
+            p.deactiveReason = 'فوت';
+            p.deactiveNotes = 'گزارش فوت مراجع از جانب بستگان درجه یک در پیگیری تلفنی.';
+            p.attendance = 'غیبت';
+            deactivated = true;
+        }
+
+        if (deactivated && typeof applyFileStatusRule === 'function') {
+            applyFileStatusRule(p, 'غیرفعال');
+        }
+
+        dbPutRecord('patients', p);
+        triggerBackupReminder();
+
+        // Re-render the active modal tab immediately to show newly added log
+        renderModalTabBody();
+
+        // Refresh underlying lists quietly
+        renderVisitsList();
+        renderDashboard();
+        renderPatientsList();
+
+        showToast("لاگ تماس پیگیری با موفقیت ثبت شد.");
+    } finally {
+        isCallSubmitBusy = false;
     }
-
-    dbPutRecord('patients', p);
-    triggerBackupReminder();
-
-    // Re-render the active modal tab immediately to show newly added log
-    renderModalTabBody();
-
-    // Refresh underlying lists quietly
-    renderVisitsList();
-    renderDashboard();
-    renderPatientsList();
-
-    showToast("لاگ تماس پیگیری با موفقیت ثبت شد.");
 };
 
 function openVisitModal(id) {
@@ -158,20 +205,10 @@ function deleteVisitRecord(visitId) {
             window.visits = window.visits.filter(visit => visit.id !== visitId);
             dbDeleteRecord('visits', visitId);
 
-            // Keep patient current state synced if deleted visit was the latest
+            // Keep patient current state (drug, dosage, priority) synced with latest remaining visit
             const patient = window.patients.find(p => p.id === patientId);
             if (patient) {
-                const sortedVisits = window.visits
-                    .filter(visit => visit.patientId === patientId)
-                    .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
-
-                if (sortedVisits.length > 0) {
-                    patient.currentDrug = sortedVisits[0].newDrug;
-                    patient.currentDosage = sortedVisits[0].newDosage;
-                } else {
-                    patient.currentDrug = patient.initialDrug;
-                    patient.currentDosage = patient.initialDosage;
-                }
+                syncPatientCurrentProtocolFromVisits(patient);
                 dbPutRecord('patients', patient);
             }
 
@@ -187,6 +224,7 @@ function deleteVisitRecord(visitId) {
             renderVisitsList();
             renderDashboard();
             renderPatientsList();
+            if (typeof renderOpiumPage === 'function' && document.getElementById('tab-opium') && !document.getElementById('tab-opium').classList.contains('hidden')) { try { renderOpiumPage(); } catch (e) {} }
             showToast("رکورد ویزیت با موفقیت حذف گردید.");
         }
     );
@@ -194,132 +232,121 @@ function deleteVisitRecord(visitId) {
 
 function handleVisitSubmit(event) {
     event.preventDefault();
+    if (isVisitSubmitBusy) return;
 
     const pId = document.getElementById('visit-patient-id').value;
     const patient = window.patients.find(p => p.id === pId);
     if (!patient) return;
 
-    const selectedDrugAction = document.getElementById('visit-drug').value;
-    let finalDrug = patient.currentDrug;
+    isVisitSubmitBusy = true;
+    try {
+        const selectedDrugAction = document.getElementById('visit-drug').value;
+        let finalDrug = patient.currentDrug;
 
-    if (selectedDrugAction !== 'بدون تغییر') {
-        finalDrug = selectedDrugAction;
-    }
+        if (selectedDrugAction !== 'بدون تغییر') {
+            finalDrug = selectedDrugAction;
+        }
 
-    // Dosage change is completely independent of "تغییر نوع دارو"
-    let finalDosage = 0;
-    if (finalDrug !== 'بدون دارو (فقط روان‌درمانی)') {
-        finalDosage = parseFloat(document.getElementById('visit-dosage').value) || 0;
-    }
+        // Dosage change is completely independent of "تغییر نوع دارو"
+        let finalDosage = 0;
+        if (finalDrug !== 'بدون دارو (فقط روان‌درمانی)') {
+            finalDosage = parseFloat(document.getElementById('visit-dosage').value) || 0;
+        }
 
-    // Priority (اولویت اپیوم) only applies when the resulting drug is اپیوم
-    let finalPriority = '';
-    if (finalDrug === 'اپیوم') {
-        const priorityEl = document.getElementById('visit-priority');
-        finalPriority = priorityEl ? priorityEl.value : '';
-    }
+        // Priority (اولویت اپیوم) only applies when the resulting drug is اپیوم
+        let finalPriority = '';
+        if (finalDrug === 'اپیوم') {
+            const priorityEl = document.getElementById('visit-priority');
+            finalPriority = priorityEl ? priorityEl.value : '';
+        }
 
-    const visitStatus = document.getElementById('visit-status').value;
+        const visitStatus = document.getElementById('visit-status').value;
 
-    // Capture test fields
-    const visitLabRequest = document.getElementById('visit-lab-request').checked;
-    const visitAddictionTest = document.getElementById('visit-addiction-test').checked;
-    const visitTestResult = document.getElementById('visit-test-result').value;
+        // Capture test fields
+        const visitLabRequest = document.getElementById('visit-lab-request').checked;
+        const visitAddictionTest = document.getElementById('visit-addiction-test').checked;
+        const visitTestResult = document.getElementById('visit-test-result').value;
 
-    // Direct route: Edit vs creation logic separation
-    const editId = document.getElementById('visit-edit-id').value;
+        // Direct route: Edit vs creation logic separation
+        const editId = document.getElementById('visit-edit-id').value;
 
-    if (editId) {
-        const vIndex = window.visits.findIndex(v => v.id === editId);
-        if (vIndex > -1) {
-            const oldV = window.visits[vIndex];
-            window.visits[vIndex] = {
-                ...oldV,
+        if (editId) {
+            const vIndex = window.visits.findIndex(v => v.id === editId);
+            if (vIndex > -1) {
+                const oldV = window.visits[vIndex];
+                window.visits[vIndex] = {
+                    ...oldV,
+                    date: document.getElementById('visit-date').value,
+                    notes: document.getElementById('visit-notes').value,
+                    newDrug: finalDrug,
+                    newDosage: finalDosage,
+                    newPriority: finalPriority,
+                    status: visitStatus,
+                    physician: document.getElementById('visit-doctor').value,
+                    labRequest: visitLabRequest,
+                    addictionTest: visitAddictionTest,
+                    testResult: visitTestResult
+                };
+
+                dbPutRecord('visits', window.visits[vIndex]);
+                syncPatientCurrentProtocolFromVisits(patient);
+                showToast(`ویزیت مورخ ${oldV.date} با موفقیت ویرایش شد.`);
+            }
+        } else {
+            const newVisitPayload = {
+                id: crypto.randomUUID(),
+                patientId: pId,
                 date: document.getElementById('visit-date').value,
                 notes: document.getElementById('visit-notes').value,
+                prevDrug: patient.currentDrug,
                 newDrug: finalDrug,
+                prevDosage: patient.currentDosage,
                 newDosage: finalDosage,
+                prevPriority: patient.currentPriority || '',
                 newPriority: finalPriority,
                 status: visitStatus,
                 physician: document.getElementById('visit-doctor').value,
                 labRequest: visitLabRequest,
                 addictionTest: visitAddictionTest,
-                testResult: visitTestResult
+                testResult: visitTestResult,
+                recordedBy: document.getElementById('visit-doctor').value || "دکتر حسن‌پور"
             };
 
-            dbPutRecord('visits', window.visits[vIndex]);
+            window.visits.unshift(newVisitPayload);
+            dbPutRecord('visits', newVisitPayload);
 
-            // Re-calculate latest state of the patient cleanly
-            const sortedVisits = window.visits
-                .filter(v => v.patientId === pId)
-                .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
-            if (sortedVisits.length > 0 && sortedVisits[0].id === editId) {
-                if ((patient.currentPriority || '') !== finalPriority) {
-                    logChange(patient.id, "اولویت اپیوم (ویرایش ویزیت)", patient.currentPriority || "-", finalPriority || "-");
-                }
-                patient.currentDrug = finalDrug;
-                patient.currentDosage = finalDosage;
-                patient.currentPriority = finalPriority;
+            // Recompute patient's currentDrug/currentDosage/currentPriority from the chronologically
+            // latest visit so adding a backdated historical visit never overwrites a newer visit's protocol.
+            syncPatientCurrentProtocolFromVisits(patient);
+
+            // Auto-apply aligned reasons if treatment gets discharged or canceled
+            if (visitStatus === 'ترخیص') {
+                patient.status = 'غیرفعال';
+                patient.deactiveReason = 'بهبودی کامل (ترخیص)';
+                patient.deactiveNotes = 'بهبود بالینی تایید شده توسط پزشک در آخرین ویزیت طولی.';
+                patient.attendance = 'غیبت';
+                if (typeof applyFileStatusRule === 'function') applyFileStatusRule(patient, 'غیرفعال');
+            } else if (visitStatus === 'قطع درمان') {
+                patient.status = 'غیرفعال';
+                patient.deactiveReason = 'انصراف از درمان';
+                patient.deactiveNotes = 'درخواست قطع ارادی درمان در ثبت ویزیت بالینی.';
+                patient.attendance = 'غیبت';
+                if (typeof applyFileStatusRule === 'function') applyFileStatusRule(patient, 'غیرفعال');
+            } else {
+                patient.attendance = 'منظم'; // Patient successfully attended active clinic visit
             }
-            showToast(`ویزیت مورخ ${oldV.date} با موفقیت ویرایش شد.`);
-        }
-    } else {
-        const newVisitPayload = {
-            id: crypto.randomUUID(),
-            patientId: pId,
-            date: document.getElementById('visit-date').value,
-            notes: document.getElementById('visit-notes').value,
-            prevDrug: patient.currentDrug,
-            newDrug: finalDrug,
-            prevDosage: patient.currentDosage,
-            newDosage: finalDosage,
-            prevPriority: patient.currentPriority || '',
-            newPriority: finalPriority,
-            status: visitStatus,
-            physician: document.getElementById('visit-doctor').value,
-            labRequest: visitLabRequest,
-            addictionTest: visitAddictionTest,
-            testResult: visitTestResult,
-            recordedBy: "دکتر حسن‌پور"
-        };
-
-        window.visits.unshift(newVisitPayload);
-        dbPutRecord('visits', newVisitPayload);
-
-        if ((patient.currentPriority || '') !== finalPriority) {
-            logChange(patient.id, "اولویت اپیوم (ویزیت)", patient.currentPriority || "-", finalPriority || "-");
         }
 
-        // Update patient current medical status parameters cleanly
-        patient.currentDrug = finalDrug;
-        patient.currentDosage = finalDosage;
-        patient.currentPriority = finalPriority;
+        dbPutRecord('patients', patient);
+        triggerBackupReminder();
 
-        // Auto-apply aligned reasons if treatment gets discharged or canceled
-        if (visitStatus === 'ترخیص') {
-            patient.status = 'غیرفعال';
-            patient.deactiveReason = 'بهبودی کامل (ترخیص)';
-            patient.deactiveNotes = 'بهبود بالینی تایید شده توسط پزشک در آخرین ویزیت طولی.';
-            patient.attendance = 'غیبت';
-        } else if (visitStatus === 'قطع درمان') {
-            patient.status = 'غیرفعال';
-            patient.deactiveReason = 'انصراف از درمان';
-            patient.deactiveNotes = 'درخواست قطع ارادی درمان در ثبت ویزیت بالینی.';
-            patient.attendance = 'غیبت';
-        } else {
-            patient.attendance = 'منظم'; // Patient successfully attended active clinic visit
-        }
+        closeVisitModal();
+        renderVisitsList();
+        renderDashboard();
+        renderPatientsList();
+        if (typeof renderOpiumPage === 'function' && document.getElementById('tab-opium') && !document.getElementById('tab-opium').classList.contains('hidden')) { try { renderOpiumPage(); } catch (e) {} }
+    } finally {
+        isVisitSubmitBusy = false;
     }
-
-    dbPutRecord('patients', patient);
-    // یکپارچه‌سازی دوطرفه اولویت اپیوم: تغییر اولویت در ویزیت نیز در فهرست مدیریت اپیوم منعکس شود.
-    if (typeof opSyncMemberPriorityFromPatient === 'function') { try { opSyncMemberPriorityFromPatient(patient.id, patient.currentPriority || ''); } catch (e) {} }
-    triggerBackupReminder();
-
-    closeVisitModal();
-    renderVisitsList();
-    renderDashboard();
-    renderPatientsList();
-    if (typeof renderOpiumPage === 'function' && document.getElementById('tab-opium') && !document.getElementById('tab-opium').classList.contains('hidden')) { try { renderOpiumPage(); } catch (e) {} }
 }
 

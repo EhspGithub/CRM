@@ -18,7 +18,12 @@
                                 <option value="شیشه (مت‌آمفتامین)">شیشه (مت‌آمفتامین)</option>
                                 <option value="ترامادول">ترامادول</option>
                                 <option value="ماریجوانا / گل">ماریجوانا / گل</option>
+                                <option value="حشیش">حشیش</option>
                                 <option value="الکل">الکل</option>
+                                <option value="کوکائین">کوکائین</option>
+                                <option value="اکستازی">اکستازی</option>
+                                <option value="سایر مواد روانگردان">سایر مواد روانگردان</option>
+                                <option value="مصرف چندگانه (پلی‌سابستنس)">مصرف چندگانه (پلی‌سابستنس)</option>
                             </select>
                         </div>
                         <div>
@@ -63,18 +68,26 @@
             <div class="overflow-x-auto custom-scrollbar">
                 <table class="w-full text-right border-collapse font-sans">
                     <thead>
-                        <tr class="bg-slate-100 text-slate-600 text-xs font-bold border-b border-gray-200">
-                            <th class="p-4">کد پرونده</th>
-                            <th class="p-4">مشخصات</th>
+                        <tr class="bg-slate-100 text-slate-600 text-xs font-bold border-b border-gray-200 select-none">
+                            <th onclick="sortPatientsDirectory('code')" class="p-4 cursor-pointer hover:bg-slate-200/70 transition whitespace-nowrap" title="مرتب‌سازی بر اساس کد پرونده">
+                                کد پرونده <i id="sort-icon-code" class="fa-solid fa-sort-up text-teal-brand mr-1"></i>
+                            </th>
+                            <th onclick="sortPatientsDirectory('fullName')" class="p-4 cursor-pointer hover:bg-slate-200/70 transition whitespace-nowrap" title="مرتب‌سازی الفبایی بر اساس نام">
+                                مشخصات <i id="sort-icon-fullName" class="fa-solid fa-sort text-slate-400 mr-1"></i>
+                            </th>
                             <th class="p-4">کد ملی</th>
                             <th class="p-4">درمان اولیه</th>
-                                    <th class="p-4">درمان فعلی</th>
-                                    <th class="p-4 text-center">نوع حضور</th>
-                                    <th class="p-4 text-center">محل پرونده</th>
-                                    <th class="p-4 text-center">ثبت سامانه</th>
-                                    <th class="p-4">آخرین مراجعه</th>
-                                    <th class="p-4 text-center">اقدامات</th>
-                                </tr>
+                            <th onclick="sortPatientsDirectory('currentDosage')" class="p-4 cursor-pointer hover:bg-slate-200/70 transition whitespace-nowrap" title="مرتب‌سازی بر اساس دوز فعلی">
+                                درمان فعلی <i id="sort-icon-currentDosage" class="fa-solid fa-sort text-slate-400 mr-1"></i>
+                            </th>
+                            <th class="p-4 text-center">نوع حضور</th>
+                            <th class="p-4 text-center">محل پرونده</th>
+                            <th class="p-4 text-center">ثبت سامانه</th>
+                            <th onclick="sortPatientsDirectory('lastVisit')" class="p-4 cursor-pointer hover:bg-slate-200/70 transition whitespace-nowrap" title="مرتب‌سازی بر اساس آخرین مراجعه">
+                                آخرین مراجعه <i id="sort-icon-lastVisit" class="fa-solid fa-sort text-slate-400 mr-1"></i>
+                            </th>
+                            <th class="p-4 text-center">اقدامات</th>
+                        </tr>
                             </thead>
                             <tbody id="directory-table-body" class="text-xs divide-y divide-gray-100 text-slate-700">
                                 <!-- Filled via JS -->

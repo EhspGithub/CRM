@@ -1,68 +1,6 @@
 // نسیم رهایی — راه‌اندازی برنامه، تنظیمات ظاهری، ناوبری تب‌ها و اعتبارسنجی‌ها
 // (اسکریپت کلاسیک؛ همه فایل‌های src/js به ترتیب فهرست index.html در یک دامنه سراسری اجرا می‌شوند)
-
-// --- NEW PURE MATH ALGORITHM FOR JALALI CALENDAR (Issue #7 Fix) ---
-// Completely independent of OS/Browser Locale Settings
-function gregorianToJalali(gy, gm, gd) {
-    const g_d_m = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
-    let jy = (gy <= 1600) ? 0 : 979;
-    gy -= (gy <= 1600) ? 621 : 1600;
-    const gy2 = (gm > 2) ? (gy + 1) : gy;
-    let days = (365 * gy) + parseInt((gy2 + 3) / 4) - parseInt((gy2 + 99) / 100) + parseInt((gy2 + 399) / 400) - 80 + gd + g_d_m[gm - 1];
-    jy += 33 * parseInt(days / 12053);
-    days %= 12053;
-    jy += 4 * parseInt(days / 1461);
-    days %= 1461;
-    jy += parseInt((days - 1) / 365);
-    if (days > 365) days = (days - 1) % 365;
-    const jm = (days < 186) ? 1 + parseInt(days / 31) : 7 + parseInt((days - 186) / 30);
-    const jd = 1 + ((days < 186) ? (days % 31) : ((days - 186) % 30));
-    return [jy, jm, jd];
-}
-
-function getShamsiToday() {
-    try {
-        const now = new Date();
-        const gy = now.getFullYear();
-        const gm = now.getMonth() + 1; // Month is 0-indexed
-        const gd = now.getDate();
-
-        const [jy, jm, jd] = gregorianToJalali(gy, gm, gd);
-
-        // Pad with zeros to ensure strict YYYY/MM/DD format
-        const mm = jm < 10 ? '0' + jm : jm;
-        const dd = jd < 10 ? '0' + jd : jd;
-
-        return `${jy}/${mm}/${dd}`;
-    } catch (e) {
-        console.error("Date computation error:", e);
-        return "1405/01/01"; // Ultimate safe fallback
-    }
-}
-
-// Generates a filename-safe Jalali timestamp: YYYYMMDD_HHMMSS
-function getBackupTimestampString() {
-    try {
-        const now = new Date();
-        const gy = now.getFullYear();
-        const gm = now.getMonth() + 1;
-        const gd = now.getDate();
-
-        const [jy, jm, jd] = gregorianToJalali(gy, gm, gd);
-
-        const mm = jm < 10 ? '0' + jm : jm;
-        const dd = jd < 10 ? '0' + jd : jd;
-
-        const hh = now.getHours() < 10 ? '0' + now.getHours() : now.getHours();
-        const min = now.getMinutes() < 10 ? '0' + now.getMinutes() : now.getMinutes();
-        const sec = now.getSeconds() < 10 ? '0' + now.getSeconds() : now.getSeconds();
-
-        return `${jy}${mm}${dd}_${hh}${min}${sec}`;
-    } catch (e) {
-        console.error("Backup timestamp computation error:", e);
-        return `${Date.now()}`; // Safe fallback
-    }
-}
+// توابع پایه تقویم جلالی (jalaliToGregorian، gregorianToJalali، getShamsiToday، getBackupTimestampString) در js/core/utils.js تعریف شده‌اند.
 
 // App start-up: called by js/main.js once the IndexedDB database is open and every app script is loaded
 window.__nrBoot = async () => {
@@ -226,17 +164,19 @@ window.__nrBoot = async () => {
     function populateStaffSelects() {
         // Counselors Dropdown inside Admission
         const counselSelect = document.getElementById('p-counselor');
-        counselSelect.innerHTML = `<option value="" disabled selected>لطفاً مشاور را انتخاب کنید</option>`;
-        window.staff.psychologists.forEach(p => {
-            counselSelect.innerHTML += `<option value="${p}">${p}</option>`;
+        let counselHTML = `<option value="" disabled selected>لطفاً مشاور را انتخاب کنید</option>`;
+        (window.staff.psychologists || []).forEach(p => {
+            counselHTML += `<option value="${escapeHTML(p)}">${escapeHTML(p)}</option>`;
         });
+        counselSelect.innerHTML = counselHTML;
 
         // Doctors Dropdown inside Visit Dialog
         const docSelect = document.getElementById('visit-doctor');
-        docSelect.innerHTML = ``;
-        window.staff.doctors.forEach(d => {
-            docSelect.innerHTML += `<option value="${d}">${d}</option>`;
+        let docHTML = ``;
+        (window.staff.doctors || []).forEach(d => {
+            docHTML += `<option value="${escapeHTML(d)}">${escapeHTML(d)}</option>`;
         });
+        docSelect.innerHTML = docHTML;
 
         // "مشاور" Filter Dropdown inside Custom Report Builder
         const repCounselorFilter = document.getElementById('rep-filter-counselor');
@@ -297,7 +237,7 @@ window.__nrBoot = async () => {
     }
 
     // Navigation Tab Switching Controller
-    function switchTab(tabId) {
+    function switchTab(tabId, keepEditState = false) {
         document.getElementById('tab-dashboard').classList.add('hidden');
         document.getElementById('tab-add-patient').classList.add('hidden');
         document.getElementById('tab-patients-list').classList.add('hidden');
@@ -320,9 +260,14 @@ window.__nrBoot = async () => {
 
         document.getElementById('btn-' + tabId).classList.add('sidebar-active');
 
-        if (tabId === 'add-patient' && !document.getElementById('form-edit-id').value) {
-            document.getElementById('btn-submit-form').innerText = "ثبت";
-            updateLastPatientCodeHint();
+        if (tabId === 'add-patient') {
+            const editIdEl = document.getElementById('form-edit-id');
+            if (!keepEditState && editIdEl && editIdEl.value && typeof resetPatientForm === 'function') {
+                resetPatientForm();
+            } else if (!editIdEl || !editIdEl.value) {
+                document.getElementById('btn-submit-form').innerText = "ثبت";
+                updateLastPatientCodeHint();
+            }
         }
 
         if (tabId === 'dashboard') {
@@ -846,7 +791,7 @@ window.__nrBoot = async () => {
     // but was never defined anywhere in the file, so every attempt to add or edit a patient threw an
     // uncaught ReferenceError and silently aborted. Restored here.
     function validateIranianNationalId(id) {
-        if (typeof id !== 'string') id = String(id || '');
+        id = toEnglishDigits(String(id || '')).trim();
         if (!/^\d{10}$/.test(id)) return false;
         // Reject known-invalid sequences of repeated digits (e.g. 0000000000, 1111111111)
         if (/^(\d)\1{9}$/.test(id)) return false;

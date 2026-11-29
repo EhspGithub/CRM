@@ -18,11 +18,40 @@ function notifyDbFailure(operation, storeName, err) {
     }
 }
 
+let _dbWriteQueue = Promise.resolve();
+let _dbPendingWrites = 0;
+
+function enqueueDbWrite(operation, storeName, taskFn) {
+    const runTask = () => {
+        try {
+            return Promise.resolve(taskFn());
+        } catch (err) {
+            return Promise.reject(err);
+        }
+    };
+
+    _dbPendingWrites++;
+    const next = _dbPendingWrites === 1
+        ? runTask()
+        : _dbWriteQueue.then(runTask);
+
+    // Ensure the queue chain never stalls if one operation rejects
+    _dbWriteQueue = next.catch(() => {}).finally(() => {
+        _dbPendingWrites--;
+    });
+    // Attach visible failure notification so fire-and-forget callers never fail silently
+    next.catch(err => notifyDbFailure(operation, storeName, err));
+    return next;
+}
+
+function flushDbWriteQueue() {
+    return _dbWriteQueue;
+}
+
 // Replaces the whole store atomically (used by restore / bulk sync).
 function dbPutAll(storeName, items) {
-    const promise = window.NRStore.putAll(storeName, items || []);
-    promise.catch(err => notifyDbFailure('dbPutAll', storeName, err));
-    return promise;
+    const snapshot = Array.isArray(items) ? items.slice() : [];
+    return enqueueDbWrite('dbPutAll', storeName, () => window.NRStore.putAll(storeName, snapshot));
 }
 
 // NOTE: dbPutRecord auto-stamps every record with "_updatedAt" (epoch ms) on every real,
@@ -35,15 +64,11 @@ function dbPutRecord(storeName, item) {
     if (item && typeof item === 'object' && !Array.isArray(item)) {
         item._updatedAt = Date.now();
     }
-    const promise = window.NRStore.put(storeName, item);
-    promise.catch(err => notifyDbFailure('dbPutRecord', storeName, err));
-    return promise;
+    return enqueueDbWrite('dbPutRecord', storeName, () => window.NRStore.put(storeName, item));
 }
 
 function dbDeleteRecord(storeName, id) {
-    const promise = window.NRStore.delete(storeName, id);
-    promise.catch(err => notifyDbFailure('dbDeleteRecord', storeName, err));
-    return promise;
+    return enqueueDbWrite('dbDeleteRecord', storeName, () => window.NRStore.delete(storeName, id));
 }
 
 function dbGetAll(storeName) {
@@ -85,10 +110,6 @@ async function loadDataFromIndexedDB() {
             needsSync = true;
         }
 
-        // Migrate old staff to new staff automatically
-        if (['خانم دکتر علوی', 'خانم محمدی'].includes(p.counselor)) { p.counselor = 'خانم ابراهیمی'; needsSync = true; }
-        if (['آقای کریمی', 'آقای دکتر حسینی'].includes(p.counselor)) { p.counselor = 'آقای فتحی'; needsSync = true; }
-
         // Migrate old drug names to new format automatically
         if (p.initialDrug === 'بدون دارو (فقط روان‌درمانی)') { p.initialDrug = 'روان درمانی'; needsSync = true; }
         if (p.currentDrug === 'بدون دارو (فقط روان‌درمانی)') { p.currentDrug = 'روان درمانی'; needsSync = true; }
@@ -129,14 +150,18 @@ async function loadDataFromIndexedDB() {
             const cleanPhone = normalizeIdentifierValue(p.phone);
             if (cleanPhone !== String(p.phone)) { p.phone = cleanPhone; needsSync = true; }
         }
+
+        // Dynamic age calculation from Shamsi birthdate so age stays accurate across years
+        if (p.birthdate && typeof calculateShamsiAge === 'function') {
+            const calculatedAge = calculateShamsiAge(p.birthdate);
+            if (typeof calculatedAge === 'number' && !isNaN(calculatedAge) && calculatedAge > 0) {
+                p.age = calculatedAge;
+            }
+        }
     });
 
     window.visits = await dbGetAll('visits') || [];
     window.visits.forEach(v => {
-        // Ensure only allowed doctor is recorded
-        if (v.physician && v.physician !== 'دکتر حسن‌پور') { v.physician = 'دکتر حسن‌پور'; needsSync = true; }
-        if (v.recordedBy && v.recordedBy !== 'دکتر حسن‌پور' && v.recordedBy !== 'منشی کلینیک') { v.recordedBy = 'دکتر حسن‌پور'; needsSync = true; }
-
         if (v.prevDrug === 'بدون دارو (فقط روان‌درمانی)') { v.prevDrug = 'روان درمانی'; needsSync = true; }
         if (v.newDrug === 'بدون دارو (فقط روان‌درمانی)') { v.newDrug = 'روان درمانی'; needsSync = true; }
         if (v.prevDrug === 'قرص ب۲ (بوپرنورفین)') { v.prevDrug = 'بوپرنورفین'; needsSync = true; }
@@ -207,28 +232,23 @@ async function loadDataFromIndexedDB() {
 // NOTE: syncDatabase is only used for mass imports or full resets. It rewrites every table inside ONE
 // IndexedDB transaction (NRStore.replaceAll): a restore either lands completely or not at all (never half-restored data).
 async function syncDatabase() {
-    try {
-        await window.NRStore.replaceAll({
-            patients: window.patients,
-            visits: window.visits,
-            contactLogs: window.contactLogs,
-            insuranceHistory: window.insuranceHistory,
-            auditLogs: window.auditLogs,
-            backupHistory: window.backupHistory,
-            patientReviews: window.patientReviews,
-            mergeConflictLog: window.mergeConflictLog || [],
-            opiumMembers: window.opiumMembers || [],
-            opiumPlans: window.opiumPlans || [],
-            opiumDeliveries: window.opiumDeliveries || [],
-            opiumPeriods: window.opiumPeriods || [],
-            settings: [{ id: 'main', data: window.settings }],
-            staff: [{ id: 'main', data: window.staff }]
-        });
-    } catch (error) {
-        console.error("Error syncing to IndexedDB", error);
-        notifyDbFailure('syncDatabase', 'all', error);
-        throw error;
-    }
+    const payload = {
+        patients: window.patients,
+        visits: window.visits,
+        contactLogs: window.contactLogs,
+        insuranceHistory: window.insuranceHistory,
+        auditLogs: window.auditLogs,
+        backupHistory: window.backupHistory,
+        patientReviews: window.patientReviews,
+        mergeConflictLog: window.mergeConflictLog || [],
+        opiumMembers: window.opiumMembers || [],
+        opiumPlans: window.opiumPlans || [],
+        opiumDeliveries: window.opiumDeliveries || [],
+        opiumPeriods: window.opiumPeriods || [],
+        settings: [{ id: 'main', data: window.settings }],
+        staff: [{ id: 'main', data: window.staff }]
+    };
+    return enqueueDbWrite('syncDatabase', 'all', () => window.NRStore.replaceAll(payload));
 }
 
 // Backup Reminder Visual Effect

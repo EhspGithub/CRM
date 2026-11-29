@@ -80,11 +80,67 @@ function formatMergeValue(v) {
     return escapeHTML(String(v));
 }
 
+// Non-destructively unions two dispenseHistory arrays so that medication dispenses recorded
+// on either device are never lost when a patient record is auto-applied or manually resolved.
+function mergePatientDispenseHistories(localHist, backupHist) {
+    const a = Array.isArray(localHist) ? localHist : [];
+    const b = Array.isArray(backupHist) ? backupHist : [];
+    if (!a.length && !b.length) return [];
+
+    const byKey = new Map();
+    const keyOf = item => {
+        if (!item || typeof item !== 'object') return null;
+        if (item.opiumDeliveryId) return `opium::${item.opiumDeliveryId}`;
+        if (item.id) return `id::${item.id}`;
+        return `sig::${toEnglishDigits(String(item.date || ''))}::${item.drug || ''}::${item.quantity ?? ''}::${toEnglishDigits(String(item.nextVisit || ''))}`;
+    };
+
+    // Insert local items first, then backup items (if an item with the same id exists on both,
+    // keep the newest properties while preserving identity).
+    a.forEach(item => {
+        const k = keyOf(item);
+        if (k) byKey.set(k, Object.assign({}, item));
+    });
+    b.forEach(item => {
+        const k = keyOf(item);
+        if (!k) return;
+        if (byKey.has(k)) {
+            byKey.set(k, Object.assign({}, byKey.get(k), item));
+        } else {
+            byKey.set(k, Object.assign({}, item));
+        }
+    });
+
+    const merged = Array.from(byKey.values());
+    merged.sort((x, y) => {
+        const dx = toEnglishDigits(String(x.date || ''));
+        const dy = toEnglishDigits(String(y.date || ''));
+        return dy.localeCompare(dx) || String(y.id || '').localeCompare(String(x.id || ''));
+    });
+    return merged;
+}
+
+function syncPatientLastDispenseFromHistory(patient) {
+    if (!patient || typeof patient !== 'object') return patient;
+    const hist = Array.isArray(patient.dispenseHistory) ? patient.dispenseHistory : [];
+    const dates = hist
+        .map(h => h && h.date ? toEnglishDigits(String(h.date)).trim() : '')
+        .filter(Boolean)
+        .sort();
+    const maxHistDate = dates.length ? dates[dates.length - 1] : '';
+    const curDate = patient.lastDispenseDate ? toEnglishDigits(String(patient.lastDispenseDate)).trim() : '';
+    if (maxHistDate && (!curDate || maxHistDate > curDate)) {
+        patient.lastDispenseDate = maxHistDate;
+    }
+    return patient;
+}
+
 // Compares local vs. backup arrays for ONE store and buckets every backup record into:
 //   toAdd               -> exists only in the backup -> just add it
 //   toAutoApplyBackup    -> exists in both, differs, backup is reliably newer -> auto-apply
 //   conflicts            -> exists in both, differs, cannot reliably tell which is newer -> ask user
-// (Records where local is reliably newer need no action - local is already correct.)
+// (Records where local is reliably newer keep local base fields, while for 'patients' any
+// backup-only dispenseHistory entries are still non-destructively merged into local.)
 function analyzeStoreMerge(storeKey, localArr, backupArr) {
     localArr = Array.isArray(localArr) ? localArr : [];
     backupArr = Array.isArray(backupArr) ? backupArr : [];
@@ -103,8 +159,29 @@ function analyzeStoreMerge(storeKey, localArr, backupArr) {
         const bt = typeof bRec._updatedAt === 'number' ? bRec._updatedAt : null;
 
         if (lt !== null && bt !== null && lt !== bt) {
-            if (bt > lt) result.toAutoApplyBackup.push({ id: bRec.id, record: bRec, diffs });
-            // else local is newer -> nothing to do, local stays as-is
+            if (bt > lt) {
+                let mergedRecord = bRec;
+                if (storeKey === 'patients') {
+                    const combinedDispense = mergePatientDispenseHistories(lRec.dispenseHistory, bRec.dispenseHistory);
+                    mergedRecord = syncPatientLastDispenseFromHistory({
+                        ...bRec,
+                        dispenseHistory: combinedDispense
+                    });
+                }
+                result.toAutoApplyBackup.push({ id: bRec.id, record: mergedRecord, diffs });
+            } else if (storeKey === 'patients') {
+                // Local is newer -> keep all local fields, but preserve any dispenseHistory entries
+                // that were recorded on the backup device before local edited another field.
+                const combinedDispense = mergePatientDispenseHistories(lRec.dispenseHistory, bRec.dispenseHistory);
+                const prevLen = Array.isArray(lRec.dispenseHistory) ? lRec.dispenseHistory.length : 0;
+                if (combinedDispense.length > prevLen) {
+                    const mergedLocal = syncPatientLastDispenseFromHistory({
+                        ...lRec,
+                        dispenseHistory: combinedDispense
+                    });
+                    result.toAutoApplyBackup.push({ id: lRec.id, record: mergedLocal, diffs });
+                }
+            }
         } else {
             result.conflicts.push({ storeKey, id: bRec.id, local: lRec, backup: bRec, diffs });
         }
@@ -192,7 +269,9 @@ function buildConflictCardHTML(c) {
     const cfg = MERGE_STORE_CONFIG[c.storeKey] || { label: c.storeKey, titleFn: r => r.id };
     let title = '-';
     try { title = cfg.titleFn(c.local); } catch (e) { title = c.id; }
-    const key = `${c.storeKey}::${c.id}`;
+    const safeStoreKey = escapeHTML(c.storeKey);
+    const safeId = escapeHTML(c.id);
+    const key = `${safeStoreKey}::${safeId}`;
     const rows = c.diffs.map(d => `
         <tr class="border-t border-slate-100">
             <td class="py-1.5 px-2 text-[10px] font-bold text-slate-500 whitespace-nowrap align-top">${escapeHTML(mergeFieldLabel(d.field))}</td>
@@ -221,15 +300,16 @@ function buildConflictCardHTML(c) {
             </table>
         </div>
         <div class="flex flex-wrap gap-2 pt-1">
-            <button type="button" onclick="setMergeResolution('${c.storeKey}','${c.id}','local',this)" class="merge-choice-btn px-3 py-1.5 rounded-xl text-[10px] font-bold border border-slate-300 hover:bg-slate-50 transition">نگه‌داشتن نسخه محلی</button>
-            <button type="button" onclick="setMergeResolution('${c.storeKey}','${c.id}','backup',this)" class="merge-choice-btn px-3 py-1.5 rounded-xl text-[10px] font-bold border border-slate-300 hover:bg-slate-50 transition">استفاده از نسخه بکاپ</button>
-            <button type="button" onclick="setMergeResolution('${c.storeKey}','${c.id}','both',this)" class="merge-choice-btn px-3 py-1.5 rounded-xl text-[10px] font-bold border border-slate-300 hover:bg-slate-50 transition">نگه‌داشتن هر دو (به‌صورت جداگانه)</button>
+            <button type="button" onclick="setMergeResolution('${safeStoreKey}','${safeId}','local',this)" class="merge-choice-btn px-3 py-1.5 rounded-xl text-[10px] font-bold border border-slate-300 hover:bg-slate-50 transition">نگه‌داشتن نسخه محلی</button>
+            <button type="button" onclick="setMergeResolution('${safeStoreKey}','${safeId}','backup',this)" class="merge-choice-btn px-3 py-1.5 rounded-xl text-[10px] font-bold border border-slate-300 hover:bg-slate-50 transition">استفاده از نسخه بکاپ</button>
+            <button type="button" onclick="setMergeResolution('${safeStoreKey}','${safeId}','both',this)" class="merge-choice-btn px-3 py-1.5 rounded-xl text-[10px] font-bold border border-slate-300 hover:bg-slate-50 transition">نگه‌داشتن هر دو (به‌صورت جداگانه)</button>
         </div>
     </div>`;
 }
 
 function buildDupPersonCardHTML(d) {
-    const key = `dup::${d.backup.id}`;
+    const safeBackupId = escapeHTML(d.backup.id);
+    const key = `dup::${safeBackupId}`;
     return `
     <div class="border border-amber-200 rounded-2xl p-4 space-y-3 bg-amber-50/40" data-conflict-key="${key}">
         <h5 class="text-xs font-extrabold text-slate-800 flex items-center gap-2">
@@ -239,8 +319,8 @@ function buildDupPersonCardHTML(d) {
             یک پرونده جدید در فایل بکاپ با کد ملی «${escapeHTML(String(d.backup.nationalId))}» یافت شد که با کد ملی مراجع «${escapeHTML(d.local.fullName || d.local.name || '-')}» (کد پرونده ${escapeHTML(String(d.local.code ?? '-'))}) موجود در این دستگاه یکسان است، اما با شناسه و مشخصات جداگانه‌ای ثبت شده است (نام در بکاپ: «${escapeHTML(d.backup.fullName || d.backup.name || '-')}»، کد پرونده در بکاپ: ${escapeHTML(String(d.backup.code ?? '-'))}).
         </p>
         <div class="flex flex-wrap gap-2 pt-1">
-            <button type="button" onclick="setDupResolution('${d.backup.id}','ignore',this)" class="merge-choice-btn px-3 py-1.5 rounded-xl text-[10px] font-bold border border-slate-300 hover:bg-slate-50 transition">همان فرد است؛ رکورد بکاپ نادیده گرفته شود</button>
-            <button type="button" onclick="setDupResolution('${d.backup.id}','add',this)" class="merge-choice-btn px-3 py-1.5 rounded-xl text-[10px] font-bold border border-slate-300 hover:bg-slate-50 transition">دو نفر متفاوت هستند؛ به‌عنوان پرونده جدید اضافه شود</button>
+            <button type="button" onclick="setDupResolution('${safeBackupId}','ignore',this)" class="merge-choice-btn px-3 py-1.5 rounded-xl text-[10px] font-bold border border-slate-300 hover:bg-slate-50 transition">همان فرد است؛ رکورد بکاپ نادیده گرفته شود</button>
+            <button type="button" onclick="setDupResolution('${safeBackupId}','add',this)" class="merge-choice-btn px-3 py-1.5 rounded-xl text-[10px] font-bold border border-slate-300 hover:bg-slate-50 transition">دو نفر متفاوت هستند؛ به‌عنوان پرونده جدید اضافه شود</button>
         </div>
     </div>`;
 }
@@ -429,13 +509,30 @@ async function applyMergeSession(session) {
             const choice = session.resolutions[`${storeKey}::${c.id}`] || 'local';
             const idx = localArr.findIndex(r => r.id === c.id);
             if (choice === 'backup') {
-                if (idx > -1) localArr[idx] = { ...c.backup, _updatedAt: Date.now() };
+                if (idx > -1) {
+                    let nextRec = { ...c.backup, _updatedAt: Date.now() };
+                    if (storeKey === 'patients') {
+                        nextRec.dispenseHistory = mergePatientDispenseHistories(c.local.dispenseHistory, c.backup.dispenseHistory);
+                        syncPatientLastDispenseFromHistory(nextRec);
+                    }
+                    localArr[idx] = nextRec;
+                }
                 summary.updated++;
             } else if (choice === 'both') {
                 const clone = { ...c.backup, id: crypto.randomUUID(), _updatedAt: Date.now(), _mergeDuplicateOf: c.id };
                 localArr.unshift(clone);
                 summary.duplicatesAdded++;
             } else {
+                if (idx > -1 && storeKey === 'patients') {
+                    const combinedDispense = mergePatientDispenseHistories(c.local.dispenseHistory, c.backup.dispenseHistory);
+                    const prevLen = Array.isArray(c.local.dispenseHistory) ? c.local.dispenseHistory.length : 0;
+                    if (combinedDispense.length > prevLen) {
+                        localArr[idx] = syncPatientLastDispenseFromHistory({
+                            ...localArr[idx],
+                            dispenseHistory: combinedDispense
+                        });
+                    }
+                }
                 summary.keptLocal++;
             }
             conflictLogEntries.push({

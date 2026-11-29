@@ -331,8 +331,8 @@ function buildCustomReport() {
 
 // Builds the <td> cells for a single report row. Shared between the on-screen paginated
 // table and the full (unpaginated) printable report, so both stay pixel-for-pixel identical.
-function buildReportRowHTML(p, cols, firstVisitByPatient) {
-    const lastVisit = firstVisitByPatient.get(p.id);
+function buildReportRowHTML(p, cols, latestVisitByPatient) {
+    const lastVisit = latestVisitByPatient.get(p.id);
     const lastVisitDate = lastVisit ? lastVisit.date : p.admissionDate;
 
     let rowHTML = `
@@ -409,7 +409,7 @@ function renderReportBuilderTable(dataset, cols) {
     const printCurrentDate = document.querySelector('#printable-report-area #print-current-date');
     const printableHead = document.querySelector('#printable-report-area #printable-table-header');
     const printableBody = document.querySelector('#printable-report-area #printable-table-body');
-    if (printCurrentDate) printCurrentDate.innerText = toPersianDigits(new Date().toLocaleDateString('fa-IR'));
+    if (printCurrentDate) printCurrentDate.innerText = toPersianDigits(getShamsiToday());
 
     if (!dataset.length) {
         body.innerHTML = '<tr><td class="p-8 text-center text-red-500 font-bold">هیچ رکوردی منطبق بر فیلترهای بالا یافت نشد.</td></tr>';
@@ -445,14 +445,14 @@ function renderReportBuilderTable(dataset, cols) {
     if (cols.camp) trHead.innerHTML += `<th class="p-4 text-amber-700 font-bold">سابقه اقامت در کمپ</th>`;
     header.appendChild(trHead);
 
-    // PERFORMANCE: build the patientId -> visit lookup once for this render.
-    const firstVisitByPatient = buildFirstVisitMap(window.visits);
+    // PERFORMANCE: build the patientId -> latest-visit lookup once for this render.
+    const latestVisitByPatient = buildLatestVisitMap(window.visits);
 
     // Printable report ALWAYS includes every matching record — pagination is purely an
     // on-screen browsing aid and must never shrink what actually gets printed/exported.
     let fullBodyHTML = '';
     dataset.forEach(p => {
-        fullBodyHTML += `<tr class="text-xs">${buildReportRowHTML(p, cols, firstVisitByPatient)}</tr>`;
+        fullBodyHTML += `<tr class="text-xs">${buildReportRowHTML(p, cols, latestVisitByPatient)}</tr>`;
     });
     if (printReportCount) printReportCount.innerText = toPersianDigits(dataset.length);
     if (printableHead) printableHead.innerHTML = header.innerHTML;
@@ -482,12 +482,12 @@ function renderPaginatedReportTable() {
     const end = limit === 'all' ? total : start + limit;
     const pageData = dataset.slice(start, end);
 
-    const firstVisitByPatient = buildFirstVisitMap(window.visits);
+    const latestVisitByPatient = buildLatestVisitMap(window.visits);
     const fragment = document.createDocumentFragment();
     pageData.forEach(p => {
         const trRow = document.createElement('tr');
         trRow.className = "hover:bg-slate-50 transition border-b border-gray-100 text-xs";
-        trRow.innerHTML = buildReportRowHTML(p, cols, firstVisitByPatient);
+        trRow.innerHTML = buildReportRowHTML(p, cols, latestVisitByPatient);
         fragment.appendChild(trRow);
     });
 
