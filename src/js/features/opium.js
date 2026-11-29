@@ -11,8 +11,8 @@
 // دو مفهوم، هر کدام در یک Store مستقل IndexedDB:
 //   opiumMembers    : عضویت بیمار در فهرست مدیریت اپیوم (حذف = غیرفعال‌سازی، نه پاک کردن)
 //   opiumDeliveries : رویداد واقعی تحویل — تنها منبع محاسبه‌ی «مصرف واقعی»
-//   opiumPeriods    : دوره‌های توزیع؛ هر رکورد فقط {id, no, startDate} دارد. پایان هر دوره «روز قبل از شروع دوره‌ی بعد»
-//                     است و ذخیره نمی‌شود، پس هیچ تحویلی هرگز جابه‌جا یا بازنویسی نمی‌شود (تعلق تحویل = تاریخ واقعی تحویل).
+//   opiumPeriods    : دوره‌های توزیع؛ هر رکورد {id, no, startDate, endDate} دارد (برای رکوردهای قدیمی بدون endDate،
+//                     پایان دوره «روز قبل از شروع دوره‌ی بعد» محاسبه می‌شود). هیچ تحویلی هرگز جابه‌جا یا بازنویسی نمی‌شود (تعلق تحویل = تاریخ واقعی تحویل).
 //   (Store قدیمی opiumPlans از نسخه‌ی ۷۰ فقط برای سازگاری با بکاپ‌های قبلی نگه داشته شده و دیگر استفاده نمی‌شود.)
 // هویت بیمار همیشه از پرونده‌ی اصلی (window.patients) خوانده می‌شود و کپی نمی‌شود.
 // =====================================================================================
@@ -158,9 +158,10 @@ function opStatusBadge(f) {
 }
 
 // ---------- Distribution periods (دوره‌های توزیع) ----------
-// Buckets = [«پیش از اولین دوره»] + هر دوره. بازه‌ی هر bucket: از startDate تا روز قبل از startDate دوره‌ی بعد
-// (آخرین دوره بازه‌ی باز دارد). تحویل‌ها هیچ‌وقت به دوره «اختصاص داده» نمی‌شوند؛ فقط بر اساس تاریخ واقعی خودشان
-// در بازه‌ها قرار می‌گیرند، پس تغییر دوره‌ها سوابق را دست‌کاری نمی‌کند.
+// Buckets = [«پیش از اولین دوره»] + هر دوره. بازه‌ی هر bucket: از startDate تا endDate تعریف‌شده
+// (و برای دوره‌های قدیمی بدون endDate، تا روز قبل از startDate دوره‌ی بعد؛ در صورت هم‌پوشانی با دوره‌ی بعدی،
+// سقف دوره به روز قبل از شروع دوره‌ی بعد محدود می‌شود). تحویل‌ها هیچ‌وقت به دوره «اختصاص داده» نمی‌شوند؛
+// فقط بر اساس تاریخ واقعی خودشان در بازه‌ها قرار می‌گیرند، پس تغییر دوره‌ها سوابق را دست‌کاری نمی‌کند.
 function opPeriodsSorted() {
     return (window.opiumPeriods || []).filter(p => opNormDate(p.startDate))
         .slice().sort((a, b) => opNormDate(a.startDate).localeCompare(opNormDate(b.startDate)));
@@ -173,25 +174,58 @@ function opBuckets() {
     const out = [{ id: '__before__', no: 0, label: 'پیش از اولین دوره', from: '', to: opDayBefore(ps[0].startDate), period: null }];
     ps.forEach((p, i) => {
         const next = ps[i + 1];
-        out.push({ id: p.id, no: p.no, label: 'دوره ' + toPersianDigits(p.no), from: opNormDate(p.startDate), to: next ? opDayBefore(next.startDate) : '', period: p });
+        const explicitEnd = opNormDate(p.endDate);
+        const nextCap = next ? opDayBefore(next.startDate) : '';
+        let to = explicitEnd || nextCap;
+        if (explicitEnd && nextCap && nextCap < explicitEnd) to = nextCap;
+        out.push({ id: p.id, no: p.no, label: 'دوره ' + toPersianDigits(p.no), from: opNormDate(p.startDate), to, period: p });
     });
     out.forEach(b => { b.isCurrent = (!b.from || b.from <= today) && (!b.to || today <= b.to); });
     return out;
 }
 function opCurrentBucket() { return opBuckets().find(b => b.isCurrent) || null; }
-// دوره‌ی مبنای آمار: انتخاب کاربر، و در نبود انتخاب «دوره‌ی جاری». null = بدون محدودیت دوره (همه سوابق).
+function opFallbackPeriodBucket(buckets) {
+    const today = opToday();
+    const real = (buckets || []).filter(b => b.period);
+    if (!real.length) return null;
+    const started = real.filter(b => b.from <= today);
+    return started.length ? started[started.length - 1] : real[real.length - 1];
+}
+// دوره‌ی مبنای آمار: انتخاب کاربر، و در نبود انتخاب «دوره‌ی جاری» (یا آخرین دوره‌ی شروع‌شده). null = بدون محدودیت دوره (همه سوابق).
 function opSelectedBucket() {
     const buckets = opBuckets();
     if (!buckets.length) return null;
     const sel = opiumUI.periodSel;
     if (sel === '__all__') return null;
     if (sel) { const b = buckets.find(x => x.id === sel); if (b) return b; }
-    return opCurrentBucket();
+    return opCurrentBucket() || opFallbackPeriodBucket(buckets);
 }
 function opBucketTitle(b) {
     const from = b.from ? 'از ' + toPersianDigits(b.from) : 'از ابتدای سوابق';
     const to = b.to ? 'تا ' + toPersianDigits(b.to) : 'تا امروز (ادامه دارد)';
     return `${b.label}${b.isCurrent ? ' (جاری)' : ''} — ${from} ${to}`;
+}
+// یافتن دوره‌ی مرجع برای بررسی تاریخ مراجعه‌ی بعدی در تحویل اپیوم
+function opDeliveryCheckPeriod(deliveryDate) {
+    const d = opNormDate(deliveryDate);
+    const buckets = opBuckets().filter(b => b.period);
+    if (!buckets.length) return null;
+    if (d) {
+        const match = buckets.find(b => b.from <= d && (!b.to || d <= b.to));
+        if (match) return match;
+    }
+    const cur = opCurrentBucket();
+    if (cur && cur.period) return cur;
+    const refDate = d || opToday();
+    const started = buckets.filter(b => b.from <= refDate);
+    return started.length ? started[started.length - 1] : null;
+}
+function opCheckNextVisitAfterPeriod(deliveryDate, nextVisitDate) {
+    const next = opNormDate(nextVisitDate);
+    if (!next) return null;
+    const period = opDeliveryCheckPeriod(deliveryDate);
+    if (!period || !period.to) return null;
+    return next > period.to ? period : null;
 }
 function opBucketStats(b) {
     const r = { from: b.from, to: b.to, error: '' };
@@ -246,8 +280,18 @@ function opRenderPeriodUI(range) {
     const pill = document.getElementById('opium-period-current');
     if (pill) {
         const cur = opCurrentBucket();
-        pill.textContent = !buckets.length ? 'دوره‌ای تعریف نشده'
-            : 'دوره‌ی جاری: ' + (cur ? cur.label + (cur.from ? ' — از ' + toPersianDigits(cur.from) : '') : '—');
+        if (!buckets.length) {
+            pill.textContent = 'دوره‌ای تعریف نشده';
+        } else if (cur) {
+            pill.textContent = 'دوره‌ی جاری: ' + cur.label
+                + (cur.from ? ' — از ' + toPersianDigits(cur.from) : '')
+                + (cur.to ? ' تا ' + toPersianDigits(cur.to) : '');
+        } else {
+            const last = opFallbackPeriodBucket(buckets);
+            pill.textContent = last
+                ? `آخرین دوره: ${last.label} — از ${toPersianDigits(last.from)}${last.to ? ' تا ' + toPersianDigits(last.to) : ''} (پایان‌یافته)`
+                : 'دوره‌ی جاری: —';
+        }
     }
     const note = document.getElementById('opium-basis-note');
     if (note && range) {
@@ -272,32 +316,41 @@ function opOnPeriodChange() {
 
 // ---------- Period CRUD ----------
 function opAddPeriod() {
-    const inp = document.getElementById('opium-period-start');
-    const date = opNormDate(inp.value);
-    if (!date || !opIsValidDate(date)) { showToast('تاریخ شروع دوره معتبر نیست.', 'error'); return; }
+    const startInp = document.getElementById('opium-period-start');
+    const endInp = document.getElementById('opium-period-end');
+    const startDate = opNormDate(startInp ? startInp.value : '');
+    const endDate = opNormDate(endInp ? endInp.value : '');
+    if (!startDate || !opIsValidDate(startDate)) { showToast('تاریخ شروع دوره معتبر نیست.', 'error'); return; }
+    if (!endDate || !opIsValidDate(endDate)) { showToast('تاریخ پایان دوره معتبر نیست.', 'error'); return; }
+    if (endDate < startDate) { showToast('تاریخ پایان دوره نمی‌تواند قبل از تاریخ شروع دوره باشد.', 'error'); return; }
     const sorted = opPeriodsSorted();
-    const last = sorted.length ? opNormDate(sorted[sorted.length - 1].startDate) : '';
-    if (last && date <= last) {
-        showToast(`تاریخ شروع دوره‌ی جدید باید بعد از شروع آخرین دوره (${toPersianDigits(last)}) باشد. برای اصلاح اشتباه، ابتدا آخرین دوره را از «دوره‌ها» حذف کنید.`, 'warning');
+    const lastPeriod = sorted.length ? sorted[sorted.length - 1] : null;
+    const lastStart = lastPeriod ? opNormDate(lastPeriod.startDate) : '';
+    const lastEnd = lastPeriod ? opNormDate(lastPeriod.endDate) : '';
+    if (lastStart && startDate <= lastStart) {
+        showToast(`تاریخ شروع دوره‌ی جدید باید بعد از شروع آخرین دوره (${toPersianDigits(lastStart)}) باشد. برای اصلاح اشتباه، ابتدا آخرین دوره را از «دوره‌ها» حذف کنید.`, 'warning');
         return;
     }
-    const future = date > opToday();
+    const overlapsPrevEnd = !!(lastEnd && startDate <= lastEnd);
+    const future = startDate > opToday();
     showCustomConfirm('شروع دوره‌ی جدید توزیع',
-        `دوره‌ی جدید از ${toPersianDigits(date)} (${opWeekday(date)}) شروع شود؟\n` +
-        (future ? 'این تاریخ در آینده است؛ تا رسیدن به آن، دوره‌ی قبلی «جاری» می‌ماند.\n' : 'آمار پیش‌فرض از این تاریخ به بعد محاسبه می‌شود.\n') +
+        `دوره‌ی جدید از ${toPersianDigits(startDate)} (${opWeekday(startDate)}) تا ${toPersianDigits(endDate)} (${opWeekday(endDate)}) ثبت شود؟\n` +
+        (overlapsPrevEnd ? `توجه: تاریخ شروع با پایان دوره‌ی قبلی (${toPersianDigits(lastEnd)}) هم‌پوشانی دارد؛ پایان دوره‌ی قبلی به‌صورت خودکار تا روز قبل از شروع دوره‌ی جدید محدود می‌شود.\n` : '') +
+        (future ? 'این تاریخ در آینده است؛ تا رسیدن به آن، دوره‌ی قبلی «جاری» می‌ماند.\n' : 'آمار پیش‌فرض در بازه‌ی این دوره محاسبه می‌شود.\n') +
         'تحویل‌های قبل از این تاریخ به دوره‌های قبلی تعلق دارند و هیچ سابقه‌ای حذف، تکرار یا جابه‌جا نمی‌شود.',
         () => {
             const periods = (window.opiumPeriods = window.opiumPeriods || []);
             const no = periods.reduce((mx, p) => Math.max(mx, Number(p.no) || 0), 0) + 1;
-            const rec = { id: crypto.randomUUID(), no, startDate: date, createdAt: Date.now(), createdBy: opWho() };
+            const rec = { id: crypto.randomUUID(), no, startDate, endDate, createdAt: Date.now(), createdBy: opWho() };
             periods.push(rec);
             opPersist('opiumPeriods', rec);
             triggerBackupReminder();
-            inp.value = '';
+            if (startInp) startInp.value = '';
+            if (endInp) endInp.value = '';
             opiumUI.periodSel = null;
             document.getElementById('opium-range-from').value = '';
             document.getElementById('opium-range-to').value = '';
-            showToast(`دوره‌ی ${toPersianDigits(no)} از ${toPersianDigits(date)} شروع شد.`);
+            showToast(`دوره‌ی ${toPersianDigits(no)} از ${toPersianDigits(startDate)} تا ${toPersianDigits(endDate)} ثبت شد.`);
             renderOpiumPage();
             if (!document.getElementById('opium-periods-modal').classList.contains('hidden')) renderOpiumPeriodsModal();
         });
@@ -306,8 +359,9 @@ function opDeletePeriod(id) {
     const sorted = opPeriodsSorted();
     const last = sorted[sorted.length - 1];
     if (!last || last.id !== id) { showToast('فقط آخرین دوره قابل حذف است.', 'warning'); return; }
+    const lastRangeTxt = `شروع ${toPersianDigits(opNormDate(last.startDate))}${opNormDate(last.endDate) ? ' تا ' + toPersianDigits(opNormDate(last.endDate)) : ''}`;
     showCustomConfirm('حذف آخرین دوره',
-        `دوره‌ی ${toPersianDigits(last.no)} (شروع ${toPersianDigits(opNormDate(last.startDate))}) حذف شود؟\nهیچ تحویلی حذف نمی‌شود؛ فقط مرز دوره‌ها تغییر می‌کند و تحویل‌های این دوره به دوره‌ی قبل ملحق می‌شوند.`,
+        `دوره‌ی ${toPersianDigits(last.no)} (${lastRangeTxt}) حذف شود؟\nهیچ تحویلی حذف نمی‌شود؛ فقط مرز دوره‌ها تغییر می‌کند و تحویل‌های این دوره به دوره‌ی قبل ملحق می‌شوند.`,
         () => {
             window.opiumPeriods = (window.opiumPeriods || []).filter(p => p.id !== id);
             dbDeleteRecord('opiumPeriods', id);
@@ -342,7 +396,7 @@ function renderOpiumPeriodsModal() {
     if (!body) return;
     const buckets = opBuckets();
     if (!buckets.length) {
-        body.innerHTML = '<tr><td colspan="7" class="p-6 text-center text-slate-400 font-bold">هنوز دوره‌ی توزیعی ثبت نشده است. تاریخ شروع را در بالای صفحه وارد و «شروع دوره‌ی جدید» را بزنید؛ تا آن زمان آمار از کل سوابق محاسبه می‌شود.</td></tr>';
+        body.innerHTML = '<tr><td colspan="7" class="p-6 text-center text-slate-400 font-bold">هنوز دوره‌ی توزیعی ثبت نشده است. تاریخ شروع و پایان را در بالای صفحه وارد و «شروع دوره‌ی جدید» را بزنید؛ تا آن زمان آمار از کل سوابق محاسبه می‌شود.</td></tr>';
         return;
     }
     const lastPeriod = opPeriodsSorted().slice(-1)[0];
@@ -759,9 +813,25 @@ function opDelRecalc() {
     const f = opReadDeliveryForm();
     const ok = f.errors.length === 0;
     const c = ok ? opComputeDelivery(f.dose, f.date, f.days) : null;
+    const warnPeriod = ok ? opCheckNextVisitAfterPeriod(f.date, c.next) : null;
     document.getElementById('op-d-total').textContent = ok ? `${opFmt(c.volume, 2)} سی‌سی` : '—';
-    document.getElementById('op-d-next').textContent = ok ? toPersianDigits(c.next) : '—';
+    const nextEl = document.getElementById('op-d-next');
+    if (nextEl) {
+        nextEl.textContent = ok ? toPersianDigits(c.next) : '—';
+        nextEl.className = 'text-sm font-black ' + (warnPeriod ? 'text-rose-600' : 'text-teal-800');
+    }
     document.getElementById('op-d-weekday').textContent = ok ? c.weekday : '—';
+    const warnBox = document.getElementById('op-d-period-warn');
+    const warnText = document.getElementById('op-d-period-warn-text');
+    if (warnBox && warnText) {
+        if (warnPeriod) {
+            warnText.textContent = `هشدار: تاریخ مراجعه بعدی (${toPersianDigits(c.next)}) بعد از تاریخ پایان ${warnPeriod.label} (${toPersianDigits(warnPeriod.to)}) است. تاریخ مراجعه نباید بعد از تاریخ پایان دوره باشد.`;
+            warnBox.classList.remove('hidden');
+        } else {
+            warnBox.classList.add('hidden');
+            warnText.textContent = '';
+        }
+    }
 }
 
 // اصلاح «آخرین ارائه دارو» پس از ثبت/ویرایش/ابطال، بدون دست‌زدن به تاریخ‌هایی که از منبع دیگری آمده‌اند
@@ -784,19 +854,10 @@ function opMirrorDelivery(p, d) {
     else p.dispenseHistory.unshift(entry);
 }
 
-function submitOpiumDelivery() {
+function opExecuteDeliverySave(pid, f, c) {
     if (opiumUI.busy) return;
-    const pid = opiumUI.delPatientId;
     const p = opPatient(pid);
     if (!p) return;
-    const f = opReadDeliveryForm();
-    if (f.errors.length) { showToast(f.errors[0], 'error'); return; }
-    const c = opComputeDelivery(f.dose, f.date, f.days);
-
-    // جلوگیری از ثبت تکراری: همان بیمار، همان تاریخ، همان دوز و همان تعداد روز
-    const dup = opDeliveriesOf(pid, false).find(d => d.id !== opiumUI.editingId && opNormDate(d.date) === f.date && Number(d.dailyDose) === f.dose && Number(d.days) === f.days);
-    if (dup) { showToast('این تحویل (همین تاریخ، دوز و تعداد روز) قبلاً برای این بیمار ثبت شده است.', 'warning'); return; }
-
     opiumUI.busy = true;
     try {
         let msg, oldDate = '';
@@ -835,6 +896,33 @@ function submitOpiumDelivery() {
     } finally {
         opiumUI.busy = false;
     }
+}
+
+function submitOpiumDelivery() {
+    if (opiumUI.busy) return;
+    const pid = opiumUI.delPatientId;
+    const p = opPatient(pid);
+    if (!p) return;
+    const f = opReadDeliveryForm();
+    if (f.errors.length) { showToast(f.errors[0], 'error'); return; }
+    const c = opComputeDelivery(f.dose, f.date, f.days);
+
+    // جلوگیری از ثبت تکراری: همان بیمار، همان تاریخ، همان دوز و همان تعداد روز
+    const dup = opDeliveriesOf(pid, false).find(d => d.id !== opiumUI.editingId && opNormDate(d.date) === f.date && Number(d.dailyDose) === f.dose && Number(d.days) === f.days);
+    if (dup) { showToast('این تحویل (همین تاریخ، دوز و تعداد روز) قبلاً برای این بیمار ثبت شده است.', 'warning'); return; }
+
+    // هشدار در صورتی که تاریخ مراجعه بعدی پس از تاریخ پایان دوره‌ی توزیع باشد
+    const warnPeriod = opCheckNextVisitAfterPeriod(f.date, c.next);
+    if (warnPeriod) {
+        showCustomConfirm(
+            'هشدار تاریخ مراجعه بعدی',
+            `تاریخ مراجعه بعدی (${toPersianDigits(c.next)}) بعد از تاریخ پایان ${warnPeriod.label} (${toPersianDigits(warnPeriod.to)}) است.\nتاریخ مراجعه نباید بعد از تاریخ پایان دوره باشد. آیا تایید می‌کنید؟`,
+            () => opExecuteDeliverySave(pid, f, c)
+        );
+        return;
+    }
+
+    opExecuteDeliverySave(pid, f, c);
 }
 
 function editOpiumDelivery(id) {

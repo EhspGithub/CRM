@@ -16,6 +16,8 @@ build/
 .kotlin/
 local.properties
 dist-android/
+dist-windows/
+NasimRahayi-v*.html
 .idea/
 *.iml
 

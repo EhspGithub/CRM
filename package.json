@@ -1,7 +1,7 @@
 {
   "name": "nasim-rahayi",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "سامانه مدیریت کلینیک ترک اعتیاد نسیم رهایی (ورژن ۹۳) — Windows & Android",
   "type": "module",
   "scripts": {

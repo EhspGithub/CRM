@@ -30,7 +30,7 @@ const MERGE_STORE_CONFIG = {
     opiumMembers:     { label: 'فهرست مدیریت اپیوم',    titleFn: r => `عضو فهرست اپیوم — ${mergePatientNameById(r.patientId)}` },
     opiumPlans:       { label: 'برنامه‌های تحویل اپیوم', titleFn: r => `برنامه ${r.startDate || ''} — ${mergePatientNameById(r.patientId)}` },
     opiumDeliveries:  { label: 'تحویل‌های واقعی اپیوم',  titleFn: r => `تحویل ${r.date || ''} — ${mergePatientNameById(r.patientId)}` },
-    opiumPeriods:     { label: 'دوره‌های توزیع اپیوم',    titleFn: r => `دوره ${r.no ?? ''} — شروع ${r.startDate || ''}` }
+    opiumPeriods:     { label: 'دوره‌های توزیع اپیوم',    titleFn: r => `دوره ${r.no ?? ''} — شروع ${r.startDate || ''}${r.endDate ? ' تا ' + r.endDate : ''}` }
 };
 
 // Persian labels for the most common fields, purely cosmetic for the diff table
@@ -43,7 +43,8 @@ const MERGE_FIELD_LABELS = {
     drug: 'دارو', quantity: 'مقدار', dosage: 'دوز', prevDrug: 'داروی قبلی', newDrug: 'داروی جدید',
     medHistory: 'سوابق پزشکی', dispenseHistory: 'تاریخچه ارائه دارو', birthdate: 'تاریخ تولد',
     job: 'شغل', employment: 'اشتغال', marital: 'وضعیت تأهل', admissionDate: 'تاریخ پذیرش',
-    substance: 'ماده مصرفی', attempts: 'دفعات ترک', campHistory: 'سابقه اقامت در کمپ', campStays: 'دوره‌های اقامت در کمپ'
+    substance: 'ماده مصرفی', attempts: 'دفعات ترک', campHistory: 'سابقه اقامت در کمپ', campStays: 'دوره‌های اقامت در کمپ',
+    startDate: 'تاریخ شروع', endDate: 'تاریخ پایان'
 };
 function mergeFieldLabel(f) { return MERGE_FIELD_LABELS[f] || f; }
 
