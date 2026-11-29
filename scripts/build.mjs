@@ -15,13 +15,13 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const SRC = join(ROOT, 'src');
 export const DIST = join(ROOT, 'dist');
 const COPY_DIRS = ['js', 'styles', 'vendor', 'assets'];
-const INCLUDE = /^[ \t]*<!-- @include (\S+) -->[ \t]*$/;
+const INCLUDE = /^[ \t]*<!-- @include (\S+) -->[ \t\r]*$/;
 
 export function renderPage(file = join(SRC, 'index.html'), used = new Set(), stack = []) {
     if (stack.includes(file)) throw new Error(`include cycle: ${[...stack, file].map(f => relative(SRC, f)).join(' -> ')}`);
     if (!existsSync(file)) throw new Error(`missing include: ${relative(SRC, file)} (from ${relative(SRC, stack.at(-1) || file)})`);
     used.add(file);
-    const text = readFileSync(file, 'utf8');
+    const text = readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
     return text.split('\n').map(line => {
         const m = line.match(INCLUDE);
         if (!m) return line;
@@ -32,6 +32,9 @@ export function renderPage(file = join(SRC, 'index.html'), used = new Set(), sta
 export function build({ quiet = false } = {}) {
     const used = new Set();
     const html = renderPage(undefined, used);
+    if (/<!-- @include /.test(html) || used.size < 2) {
+        throw new Error(`Unresolved @include directives in built HTML (resolved ${used.size} files)`);
+    }
     rmSync(DIST, { recursive: true, force: true });
     mkdirSync(DIST, { recursive: true });
     writeFileSync(join(DIST, 'index.html'), html);

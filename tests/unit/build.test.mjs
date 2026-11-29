@@ -20,12 +20,13 @@ test('every @include is resolved', () => {
 
 test('every partial is included exactly once', () => {
     const partials = walk(join(SRC, 'partials'));
-    const unused = partials.filter(p => !used.has(p)).map(p => relative(SRC, p));
+    const relPosix = p => relative(SRC, p).split('\\').join('/');
+    const unused = partials.filter(p => !used.has(p)).map(relPosix);
     assert.deepEqual(unused, []);
     const shell = readFileSync(join(SRC, 'index.html'), 'utf8') + partials.map(p => readFileSync(p, 'utf8')).join('\n');
     for (const p of partials) {
-        const count = shell.split(`@include ${relative(SRC, p)} `).length - 1;
-        assert.equal(count, 1, `${relative(SRC, p)} included ${count} times`);
+        const count = shell.split(`@include ${relPosix(p)} `).length - 1;
+        assert.equal(count, 1, `${relPosix(p)} included ${count} times`);
     }
 });
 

@@ -60,6 +60,8 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      - name: Verify HTML build on Windows
+        run: npm test
       - id: ver
         shell: bash
         run: echo "v=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
