@@ -38,16 +38,19 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 
+import org.json.JSONObject;
+
 /**
- * Android wrapper: shows index.html from dist/ (the whole clinic app, bundled as assets) in a WebView.
- * The page is served from https://appassets.androidplatform.net so IndexedDB/localStorage work and
- * persist in the app's private storage. File import, file export and printing are bridged to Android.
+ * Android wrapper: shows index.html from dist/ (the whole clinic app, bundled as assets) in a WebView,
+ * backed by a local WAL-mode SQLite database (nasim-rahayi.db) in the app's private storage.
+ * File import, file export, printing and SQLite storage are bridged to Android.
  */
 public class MainActivity extends ComponentActivity {
     private static final String ORIGIN = "https://" + WebViewAssetLoader.DEFAULT_DOMAIN;
     private static final String START_URL = ORIGIN + "/assets/index.html";
 
     private WebView webView;
+    private SqliteStore sqliteStore;
     private WebViewAssetLoader assetLoader;
     private String bridgeScript;
     private ValueCallback<Uri[]> pendingFileCallback;
@@ -112,6 +115,7 @@ public class MainActivity extends ComponentActivity {
                 .build();
         bridgeScript = readRaw(R.raw.android_bridge);
 
+        sqliteStore = new SqliteStore(this);
         webView.addJavascriptInterface(new Bridge(), "NRAndroid");
         boolean documentStartScript = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
         if (documentStartScript) {
@@ -193,6 +197,7 @@ public class MainActivity extends ComponentActivity {
     @Override
     protected void onDestroy() {
         if (webView != null) webView.destroy();
+        if (sqliteStore != null) sqliteStore.close();
         super.onDestroy();
     }
 
@@ -240,6 +245,128 @@ public class MainActivity extends ComponentActivity {
                 if (pm == null) return;
                 pm.print(title, webView.createPrintDocumentAdapter(title), new PrintAttributes.Builder().build());
             });
+        }
+
+        private String okEnvelope(Object data) {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("ok", true);
+                if (data != null) o.put("data", data);
+                else o.put("data", JSONObject.NULL);
+                return o.toString();
+            } catch (Exception e) {
+                return "{\"ok\":false,\"error\":\"JSON encode error\"}";
+            }
+        }
+
+        private String errEnvelope(Exception e) {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("ok", false);
+                o.put("error", e.getMessage() != null ? e.getMessage() : e.toString());
+                return o.toString();
+            } catch (Exception ignored) {
+                return "{\"ok\":false,\"error\":\"SQLite error\"}";
+            }
+        }
+
+        @JavascriptInterface
+        public String dbInfo() {
+            try {
+                JSONObject info = new JSONObject();
+                info.put("engine", "sqlite");
+                info.put("path", sqliteStore.getDbPath());
+                return okEnvelope(info);
+            } catch (Exception e) {
+                return errEnvelope(e);
+            }
+        }
+
+        @JavascriptInterface
+        public String dbGetMeta(String key) {
+            try {
+                return okEnvelope(sqliteStore.getMeta(key));
+            } catch (Exception e) {
+                return errEnvelope(e);
+            }
+        }
+
+        @JavascriptInterface
+        public String dbSetMeta(String key, String value) {
+            try {
+                sqliteStore.setMeta(key, value);
+                return okEnvelope(true);
+            } catch (Exception e) {
+                return errEnvelope(e);
+            }
+        }
+
+        @JavascriptInterface
+        public String dbGetAll(String store) {
+            try {
+                return okEnvelope(sqliteStore.getAllJson(store));
+            } catch (Exception e) {
+                return errEnvelope(e);
+            }
+        }
+
+        @JavascriptInterface
+        public String dbPut(String store, String id, String data, long updatedAt) {
+            try {
+                sqliteStore.put(store, id, data, updatedAt);
+                return okEnvelope(true);
+            } catch (Exception e) {
+                return errEnvelope(e);
+            }
+        }
+
+        @JavascriptInterface
+        public String dbPutAll(String store, String recordsJson) {
+            try {
+                sqliteStore.putAll(store, recordsJson);
+                return okEnvelope(true);
+            } catch (Exception e) {
+                return errEnvelope(e);
+            }
+        }
+
+        @JavascriptInterface
+        public String dbReplaceAll(String mapJson) {
+            try {
+                sqliteStore.replaceAll(mapJson);
+                return okEnvelope(true);
+            } catch (Exception e) {
+                return errEnvelope(e);
+            }
+        }
+
+        @JavascriptInterface
+        public String dbDelete(String store, String id) {
+            try {
+                sqliteStore.delete(store, id);
+                return okEnvelope(true);
+            } catch (Exception e) {
+                return errEnvelope(e);
+            }
+        }
+
+        @JavascriptInterface
+        public String dbClear(String store) {
+            try {
+                sqliteStore.clear(store);
+                return okEnvelope(true);
+            } catch (Exception e) {
+                return errEnvelope(e);
+            }
+        }
+
+        @JavascriptInterface
+        public String dbCounts() {
+            try {
+                return okEnvelope(sqliteStore.counts());
+            } catch (Exception e) {
+                return errEnvelope(e);
+            }
         }
     }
 }

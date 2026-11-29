@@ -3,6 +3,7 @@
 (function () {
     if (window.__nrAndroidBridge || !window.NRAndroid) return;
     window.__nrAndroidBridge = true;
+    window.NR_NATIVE = true;
 
     // Keep the Blob behind every object URL: the page revokes the URL right after link.click().
     const blobs = new Map();

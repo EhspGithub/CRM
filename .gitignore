@@ -17,6 +17,7 @@ build/
 local.properties
 dist-android/
 dist-windows/
+dist-standalone/
 NasimRahayi-v*.html
 .idea/
 *.iml
@@ -29,3 +30,5 @@ keystore.properties
 .env.*
 !.env.example
 .DS_Store
+public/assets/aistudio/
+

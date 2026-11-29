@@ -1,11 +1,12 @@
 {
   "name": "nasim-rahayi",
   "private": true,
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "سامانه مدیریت کلینیک ترک اعتیاد نسیم رهایی (ورژن ۹۳) — Windows & Android",
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "build:standalone": "node scripts/build-standalone.mjs",
     "dev": "node scripts/dev.mjs",
     "test": "node --test \"tests/unit/**/*.test.mjs\"",
     "test:e2e": "playwright test",

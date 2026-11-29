@@ -299,7 +299,7 @@
                     renderBackupHistoryList();
                 }
 
-                showToast("پایگاه داده IndexedDB با موفقیت بازیابی، اعتبارسنجی و بارگذاری شد.");
+                showToast("پایگاه داده با موفقیت بازیابی، اعتبارسنجی و بارگذاری شد.");
             });
         } catch (err) {
             console.error("Backup Validation Error:", err);

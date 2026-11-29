@@ -1,7 +1,8 @@
-name: Build (Windows & Android)
+name: Build (Windows, Android & Standalone HTML)
 
-# Every push/PR: tests the web app, then builds the Windows installer (.exe/.msi, Tauri) and the
-# Android APK (WebView wrapper) from the same src/. Pushing a tag like v2.0.0 also publishes a Release.
+# Every push/PR: tests the web app, then builds the Windows installer (.exe/.msi, Tauri),
+# the Android APK (WebView wrapper), and the standalone single-file HTML from the same src/.
+# Pushing a tag like v2.1.0 also publishes a Release with all three outputs.
 on:
   push:
     branches: [main]
@@ -124,10 +125,30 @@ jobs:
           if-no-files-found: error
           path: dist-android/*.apk
 
+  standalone:
+    name: Standalone HTML (single file)
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: ver
+        run: echo "v=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Build standalone HTML
+        run: npm run build:standalone
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NasimRahayi-HTML-v${{ steps.ver.outputs.v }}
+          if-no-files-found: error
+          path: dist-standalone/*.html
+
   release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, android]
+    needs: [windows, android, standalone]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -140,5 +161,6 @@ jobs:
             release-files/**/*.exe
             release-files/**/*.msi
             release-files/**/*.apk
+            release-files/**/*.html
           generate_release_notes: true
           fail_on_unmatched_files: true
