@@ -14,6 +14,11 @@ function renderSettings() {
     document.getElementById('setting-address').value = window.settings.address || '';
     document.getElementById('setting-description').value = window.settings.description || '';
 
+    // Sync auto-sync toggle and interval input in settings card
+    if (typeof syncAutoSyncInputsUI === 'function') {
+        syncAutoSyncInputsUI();
+    }
+
     // Render Doctors and Psychologists ManagerLists
     renderStaffSettingsLists();
 }

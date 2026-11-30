@@ -10,45 +10,125 @@
 // کاربر بیاید، در آن حالت به‌جای نوشتن خاموش، فقط وضعیت را به کاربر نشان می‌دهیم تا با یک
 // کلیک دوباره فعالش کند — این محدودیت خودِ مرورگر است، نه چیزی که بشود دور زد.
 const AUTO_SYNC_FILENAME = 'nasim_rahayi_autosync.json';
+const DEFAULT_AUTO_SYNC_INTERVAL_MINUTES = 5;
 let autoSyncDirty = false;          // آیا از آخرین همگام‌سازی موفق، تغییری رخ داده؟
 let autoSyncTimer = null;           // تایمر Debounce بعد از هر تغییر
+let autoSyncIntervalId = null;      // شناسه تایمر دوره‌ای (setInterval) بر اساس فاصله زمانی انتخابی کاربر
 let autoSyncPermissionLost = false; // آیا اجازه‌ی پوشه در این نشست از دست رفته و نیاز به کلیک مجدد دارد؟
-let autoSyncIntervalStarted = false;
 let autoSyncInProgress = false;     // جلوگیری از هم‌پوشانی دو عملیات نوشتن هم‌زمان روی فایل
+let autoSyncLastSyncedTime = null;  // زمان آخرین ذخیره‌سازی موفق در نشست جاری
+let autoSyncUnloadBound = false;
+
+function getAutoSyncIntervalMinutes() {
+    const raw = window.settings && window.settings.autoSyncIntervalMinutes;
+    const parsed = Number(raw);
+    if (Number.isInteger(parsed) && parsed >= 1) {
+        return parsed;
+    }
+    return DEFAULT_AUTO_SYNC_INTERVAL_MINUTES;
+}
+
+// اعتبارسنجی دقیق مقدار دقیقه: فقط عدد صحیح مثبت (۱ یا بیشتر)؛ رد کردن صفر، منفی، اعشاری یا متن نامعتبر
+function validateAutoSyncIntervalInput(rawValue) {
+    if (rawValue === undefined || rawValue === null) {
+        return { valid: false, message: 'لطفاً فاصله زمانی ذخیره‌سازی خودکار را وارد کنید.' };
+    }
+    const normalized = (typeof toEnglishDigits === 'function' ? toEnglishDigits(String(rawValue)) : String(rawValue)).trim();
+    if (!normalized) {
+        return { valid: false, message: 'فاصله زمانی ذخیره‌سازی خودکار نمی‌تواند خالی باشد.' };
+    }
+    if (!/^[+-]?\d+(\.\d+)?$/.test(normalized)) {
+        return { valid: false, message: 'فاصله زمانی باید یک عدد صحیح معتبر (بر حسب دقیقه) باشد.' };
+    }
+    if (normalized.includes('.')) {
+        return { valid: false, message: 'فاصله زمانی نمی‌تواند عدد اعشاری باشد؛ لطفاً یک عدد صحیح (حداقل ۱ دقیقه) وارد کنید.' };
+    }
+    const num = Number(normalized);
+    if (!Number.isInteger(num) || num <= 0) {
+        return { valid: false, message: 'فاصله زمانی باید یک عدد صحیح بزرگ‌تر از صفر (حداقل ۱ دقیقه) باشد.' };
+    }
+    if (num > 1440) {
+        return { valid: false, message: 'فاصله زمانی نمی‌تواند بیشتر از ۱۴۴۰ دقیقه (۲۴ ساعت) باشد.' };
+    }
+    return { valid: true, value: num };
+}
+
+function syncAutoSyncInputsUI() {
+    const interval = getAutoSyncIntervalMinutes();
+    const enabled = !!(window.settings && window.settings.autoSyncEnabled);
+
+    const toggleEl = document.getElementById('autosync-toggle');
+    if (toggleEl) toggleEl.checked = enabled;
+
+    const settingsInput = document.getElementById('autosync-interval-input');
+    if (settingsInput) settingsInput.value = String(interval);
+
+    const popupInput = document.getElementById('autosync-popup-interval');
+    if (popupInput) popupInput.value = String(interval);
+}
 
 function scheduleAutoSync() {
     clearTimeout(autoSyncTimer);
+    if (!window.settings || !window.settings.autoSyncEnabled) return;
     // چند ثانیه صبر می‌کنیم تا اگر کاربر چند فیلد را پشت‌سرهم ویرایش می‌کند، به‌جای چند
     // نوشتن پشت‌سرهم روی دیسک، فقط یک‌بار (با آخرین وضعیت) نوشته شود.
-    autoSyncTimer = setTimeout(performAutoSync, 4000);
+    autoSyncTimer = setTimeout(() => {
+        performAutoSync();
+    }, 4000);
 }
 
-// بک‌استاپ ایمنی: حتی اگر به هر دلیلی Debounce تحریک نشود (مثلاً تب پس‌زمینه)، هر ۵ دقیقه
-// یک‌بار در صورت وجود تغییر ثبت‌نشده، همگام‌سازی را امتحان می‌کند.
+function stopAutoSyncSafetyInterval() {
+    if (autoSyncIntervalId !== null) {
+        clearInterval(autoSyncIntervalId);
+        autoSyncIntervalId = null;
+    }
+}
+
+// زمان‌بندی دوره‌ای دقیق بر اساس فاصله زمانی انتخاب‌شده توسط کاربر (بر حسب دقیقه).
+// با هر بار فراخوانی، تایمر قبلی متوقف و تایمر جدید با بازه جدید جایگزین می‌شود تا هرگز چند Timer هم‌زمان وجود نداشته باشد.
 function startAutoSyncSafetyInterval() {
-    if (autoSyncIntervalStarted) return;
-    autoSyncIntervalStarted = true;
-    setInterval(() => {
-        if (window.settings && window.settings.autoSyncEnabled && autoSyncDirty) {
+    stopAutoSyncSafetyInterval();
+    if (!window.settings || !window.settings.autoSyncEnabled) return;
+    const minutes = getAutoSyncIntervalMinutes();
+    const intervalMs = minutes * 60 * 1000;
+    autoSyncIntervalId = setInterval(() => {
+        if (window.settings && window.settings.autoSyncEnabled) {
             performAutoSync();
         }
-    }, 5 * 60 * 1000);
+    }, intervalMs);
+}
+
+function bindAutoSyncLifecycleHandlers() {
+    if (autoSyncUnloadBound || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    autoSyncUnloadBound = true;
+    window.addEventListener('beforeunload', (e) => {
+        // اگر در لحظه بستن برنامه، یک عملیات نوشتن روی فایل در حال انجام است، هشدار استاندارد بده تا فایل ناقص نماند
+        if (autoSyncInProgress) {
+            e.preventDefault();
+            e.returnValue = '';
+        }
+        clearTimeout(autoSyncTimer);
+        stopAutoSyncSafetyInterval();
+    });
 }
 
 async function performAutoSync() {
-    if (!window.settings || !window.settings.autoSyncEnabled) return;
-    if (!('showDirectoryPicker' in window)) return; // مرورگر پشتیبانی نمی‌کند
+    if (!window.settings || !window.settings.autoSyncEnabled) return false;
+    if (!('showDirectoryPicker' in window)) {
+        setAutoSyncStatus('unsupported');
+        return false;
+    }
     if (autoSyncInProgress) {
         // اگر نوشتن قبلی هنوز در جریان است، پرچم dirty را حفظ کن تا پس از اتمام دوباره زمان‌بندی شود
         autoSyncDirty = true;
-        return;
+        return false;
     }
 
     const dirHandle = await getSavedBackupFolderHandle();
     if (!dirHandle) {
         // هنوز هیچ پوشه‌ای انتخاب نشده — چیزی برای نوشتن نیست؛ وضعیت را نشان بده و خارج شو
         setAutoSyncStatus('no-folder');
-        return;
+        return false;
     }
 
     let hasAccess = false;
@@ -64,9 +144,9 @@ async function performAutoSync() {
         autoSyncPermissionLost = true;
         setAutoSyncStatus('permission-needed');
         // بازگشت به هشدار دستی تا کاربر بی‌خبر از ذخیره نشدن تغییرات نماند
-        highlightBackupButton();
+        if (typeof highlightBackupButton === 'function') highlightBackupButton();
         setSidebarBackupStatus(true);
-        return;
+        return false;
     }
 
     autoSyncInProgress = true;
@@ -76,6 +156,7 @@ async function performAutoSync() {
 
     try {
         // استفاده از JSON فشرده (بدون فاصله‌گذاری ۴تایی) برای بهینه‌سازی سرعت سریال‌سازی و حجم فایل خودکار
+        // نوشتن همیشه روی همان فایل ثابت (AUTO_SYNC_FILENAME) انجام می‌شود تا فایل‌های تکراری ایجاد نشوند.
         const dataStr = JSON.stringify(buildBackupPayload());
         const fileHandle = await dirHandle.getFileHandle(AUTO_SYNC_FILENAME, { create: true });
         const writable = await fileHandle.createWritable();
@@ -83,13 +164,14 @@ async function performAutoSync() {
         await writable.close();
 
         autoSyncPermissionLost = false;
+        autoSyncLastSyncedTime = new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
         setAutoSyncStatus('synced');
 
         // از آن‌جا که نسخه‌ی خودکار همین الان با موفقیت روی دیسک نوشته شد، دیگر نیازی به
         // هشدار دستیِ «بکاپ بگیرید» نیست (مگر این‌که در حین نوشتن تغییر جدیدی رخ داده باشد).
         if (!autoSyncDirty) {
-            needsBackup = false;
-            clearTimeout(backupReminderTimeout);
+            if (typeof needsBackup !== 'undefined') needsBackup = false;
+            if (typeof backupReminderTimeout !== 'undefined') clearTimeout(backupReminderTimeout);
             const btn = document.getElementById('btn-export-backup');
             if (btn) {
                 btn.classList.remove('text-amber-400', 'bg-amber-900/50', 'animate-pulse', 'ring-1', 'ring-amber-500');
@@ -98,15 +180,20 @@ async function performAutoSync() {
             }
             setSidebarBackupStatus(false);
         }
+        return true;
     } catch (e) {
         console.error('Auto-sync write failed:', e);
         autoSyncDirty = true;
         setAutoSyncStatus('error');
-        highlightBackupButton();
+        if (typeof highlightBackupButton === 'function') highlightBackupButton();
         setSidebarBackupStatus(true);
+        if (typeof showToast === 'function') {
+            showToast('خطا در ذخیره‌سازی خودکار فایل پشتیبان. اطلاعات شما در برنامه محفوظ است.', 'error');
+        }
+        return false;
     } finally {
         autoSyncInProgress = false;
-        if (autoSyncDirty && window.settings && window.settings.autoSyncEnabled) {
+        if (autoSyncDirty && window.settings && window.settings.autoSyncEnabled && !autoSyncPermissionLost) {
             scheduleAutoSync();
         }
     }
@@ -118,39 +205,100 @@ function setAutoSyncStatus(state) {
     const btn = document.getElementById('btn-autosync-reactivate');
     if (!el) return;
 
-    const now = new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
+    const now = autoSyncLastSyncedTime || new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
+    const intervalFa = typeof toPersianDigits === 'function' ? toPersianDigits(getAutoSyncIntervalMinutes()) : getAutoSyncIntervalMinutes();
     if (btn) btn.classList.add('hidden');
 
     switch (state) {
         case 'synced':
-            el.textContent = `همگام‌سازی خودکار فعال — آخرین ذخیره: ${toPersianDigits(now)}`;
-            el.className = 'text-[11px] font-bold text-emerald-600';
+            el.textContent = `همگام‌سازی خودکار فعال (هر ${intervalFa} دقیقه) — آخرین ذخیره موفق: ${typeof toPersianDigits === 'function' ? toPersianDigits(now) : now}`;
+            el.className = 'text-[11px] font-bold text-emerald-600 mt-1.5';
             break;
         case 'no-folder':
             el.textContent = 'برای شروع، یک پوشه روی سیستم خود انتخاب کنید.';
-            el.className = 'text-[11px] font-bold text-slate-500';
+            el.className = 'text-[11px] font-bold text-slate-500 mt-1.5';
+            if (btn) btn.classList.remove('hidden');
             break;
         case 'permission-needed':
             el.textContent = 'دسترسی به پوشه‌ی بکاپ در این نشست منقضی شده — برای ادامه کلیک کنید.';
-            el.className = 'text-[11px] font-bold text-amber-600';
+            el.className = 'text-[11px] font-bold text-amber-600 mt-1.5';
             if (btn) btn.classList.remove('hidden');
             break;
         case 'error':
-            el.textContent = 'همگام‌سازی خودکار با خطا مواجه شد. لطفاً دوباره تلاش کنید.';
-            el.className = 'text-[11px] font-bold text-rose-600';
+            el.textContent = 'همگام‌سازی خودکار با خطا مواجه شد. لطفاً دسترسی پوشه را بررسی و دوباره تلاش کنید.';
+            el.className = 'text-[11px] font-bold text-rose-600 mt-1.5';
+            if (btn) btn.classList.remove('hidden');
+            break;
+        case 'unsupported':
+            el.textContent = 'همگام‌سازی خودکار با فایل در این محیط پشتیبانی نمی‌شود (ویژه ویندوز و مرورگرهای Chrome/Edge).';
+            el.className = 'text-[11px] font-bold text-amber-600 mt-1.5';
             break;
         default:
-            el.textContent = 'همگام‌سازی خودکار غیرفعال است.';
-            el.className = 'text-[11px] font-bold text-slate-400';
+            el.textContent = `همگام‌سازی خودکار غیرفعال است (بازه ذخیره: ${intervalFa} دقیقه).`;
+            el.className = 'text-[11px] font-bold text-slate-400 mt-1.5';
     }
+}
+
+// ذخیره و اعمال فاصله زمانی ذخیره‌سازی خودکار از داخل کارت تنظیمات
+async function saveAutoSyncIntervalFromSettings() {
+    const inputEl = document.getElementById('autosync-interval-input');
+    if (!inputEl) return false;
+
+    const validation = validateAutoSyncIntervalInput(inputEl.value);
+    if (!validation.valid) {
+        inputEl.value = String(getAutoSyncIntervalMinutes());
+        if (typeof showCustomAlert === 'function') {
+            showCustomAlert('مقدار نامعتبر', validation.message);
+        } else if (typeof showToast === 'function') {
+            showToast(validation.message, 'error');
+        }
+        return false;
+    }
+
+    const newMinutes = validation.value;
+    window.settings = window.settings || {};
+    window.settings.autoSyncIntervalMinutes = newMinutes;
+    await dbPutRecord('settings', { id: 'main', data: window.settings });
+
+    syncAutoSyncInputsUI();
+
+    if (window.settings.autoSyncEnabled) {
+        // توقف زمان‌بندی قبلی و اعمال فوری زمان‌بندی جدید
+        startAutoSyncSafetyInterval();
+        setAutoSyncStatus(autoSyncPermissionLost ? 'permission-needed' : 'synced');
+    } else {
+        setAutoSyncStatus('disabled');
+    }
+
+    const minFa = typeof toPersianDigits === 'function' ? toPersianDigits(newMinutes) : newMinutes;
+    if (typeof showToast === 'function') {
+        showToast(`فاصله زمانی ذخیره‌سازی خودکار روی ${minFa} دقیقه تنظیم شد.`);
+    }
+    return true;
 }
 
 // دکمه‌ی روشن/خاموش کردن همگام‌سازی خودکار در تنظیمات
 async function toggleAutoSync(checkboxEl) {
     if (checkboxEl.checked) {
+        // پیش از فعال‌سازی، اگر کاربر عددی در فیلد فاصله زمانی تنظیمات وارد کرده، آن را اعتبارسنجی و ذخیره کن
+        const settingsInput = document.getElementById('autosync-interval-input');
+        if (settingsInput) {
+            const validation = validateAutoSyncIntervalInput(settingsInput.value);
+            if (!validation.valid) {
+                checkboxEl.checked = false;
+                settingsInput.value = String(getAutoSyncIntervalMinutes());
+                if (typeof showCustomAlert === 'function') {
+                    showCustomAlert('مقدار نامعتبر', validation.message);
+                }
+                return;
+            }
+            window.settings.autoSyncIntervalMinutes = validation.value;
+        }
+
         if (!('showDirectoryPicker' in window)) {
-            showCustomAlert("عدم پشتیبانی مرورگر", "همگام‌سازی خودکار فقط در مرورگرهای Google Chrome یا Microsoft Edge کار می‌کند.");
+            showCustomAlert("عدم پشتیبانی محیط فعلی", "همگام‌سازی خودکار با فایل روی دیسک به قابلیت File System Access API نیاز دارد و در نسخه ویندوز یا مرورگرهای دسکتاپ Google Chrome / Microsoft Edge قابل استفاده است. در این محیط لطفاً از دکمه «پشتیبان‌گیری» استفاده کنید.");
             checkboxEl.checked = false;
+            setAutoSyncStatus('unsupported');
             return;
         }
 
@@ -170,6 +318,8 @@ async function toggleAutoSync(checkboxEl) {
 
         window.settings.autoSyncEnabled = true;
         await dbPutRecord('settings', { id: 'main', data: window.settings });
+        syncAutoSyncInputsUI();
+        closeAutoSyncStartupPopup();
         startAutoSyncSafetyInterval();
         showToast('همگام‌سازی خودکار فعال شد.');
         autoSyncDirty = true;
@@ -178,43 +328,180 @@ async function toggleAutoSync(checkboxEl) {
         window.settings.autoSyncEnabled = false;
         await dbPutRecord('settings', { id: 'main', data: window.settings });
         clearTimeout(autoSyncTimer);
+        stopAutoSyncSafetyInterval();
+        syncAutoSyncInputsUI();
         setAutoSyncStatus('disabled');
         showToast('همگام‌سازی خودکار غیرفعال شد.');
     }
 }
 
-// دکمه‌ی «کلیک برای ادامه» وقتی اجازه‌ی پوشه در یک نشست جدید منقضی شده — این تابع مستقیماً
-// از دل کلیک کاربر اجرا می‌شود، پس برخلاف performAutoSync عادی، اجازه دارد خودِ
-// requestPermission (نسخه‌ی دارای دیالوگ) را صدا بزند.
+// دکمه‌ی «فعال‌سازی مجدد» وقتی اجازه‌ی پوشه در یک نشست جدید منقضی شده یا پوشه‌ای انتخاب نشده است
 async function reactivateAutoSync() {
-    const dirHandle = await getSavedBackupFolderHandle();
-    if (!dirHandle) {
-        setAutoSyncStatus('no-folder');
+    if (!('showDirectoryPicker' in window)) {
+        showCustomAlert("عدم پشتیبانی محیط فعلی", "همگام‌سازی خودکار با فایل روی دیسک فقط در نسخه ویندوز یا مرورگرهای دسکتاپ Google Chrome / Microsoft Edge پشتیبانی می‌شود.");
         return;
     }
-    const hasAccess = await verifyDirectoryPermission(dirHandle);
-    if (!hasAccess) {
-        showToast('اجازه‌ی دسترسی به پوشه داده نشد.', 'error');
+    let dirHandle = await getSavedBackupFolderHandle();
+    if (dirHandle) {
+        const hasAccess = await verifyDirectoryPermission(dirHandle);
+        if (!hasAccess) dirHandle = null;
+    }
+    if (!dirHandle) {
+        dirHandle = await pickAndSaveNewBackupFolder(true);
+    }
+    if (!dirHandle) {
+        showToast('پوشه‌ای برای همگام‌سازی خودکار انتخاب نشد.', 'error');
         return;
     }
     autoSyncPermissionLost = false;
     autoSyncDirty = true;
+    startAutoSyncSafetyInterval();
     await performAutoSync();
 }
 
-// در زمان بارگذاری اولیه‌ی برنامه: اگر قبلاً فعال شده بود، وضعیت را نشان بده و تایمر
-// ایمنی را روشن کن (خودِ نوشتن فقط بعد از اولین تغییر یا توسط این تایمر انجام می‌شود).
+// ================= پنجره کوچک فعال‌سازی هنگام باز شدن برنامه (گوشه پایین سمت چپ) =================
+function showAutoSyncStartupPopup() {
+    const popup = document.getElementById('autosync-startup-popup');
+    if (!popup) return;
+    syncAutoSyncInputsUI();
+    popup.classList.remove('hidden');
+}
+
+function closeAutoSyncStartupPopup() {
+    const popup = document.getElementById('autosync-startup-popup');
+    if (!popup) return;
+    popup.classList.add('hidden');
+}
+
+// کلیک روی «فعال‌سازی» در پنجره کوچک شروع برنامه
+async function activateAutoSyncFromPopup() {
+    const inputEl = document.getElementById('autosync-popup-interval');
+    const rawVal = inputEl ? inputEl.value : getAutoSyncIntervalMinutes();
+    const validation = validateAutoSyncIntervalInput(rawVal);
+    if (!validation.valid) {
+        if (inputEl) inputEl.value = String(getAutoSyncIntervalMinutes());
+        if (typeof showCustomAlert === 'function') {
+            showCustomAlert('مقدار نامعتبر', validation.message);
+        } else if (typeof showToast === 'function') {
+            showToast(validation.message, 'error');
+        }
+        return false;
+    }
+
+    const minutes = validation.value;
+    window.settings = window.settings || {};
+    window.settings.autoSyncIntervalMinutes = minutes;
+    await dbPutRecord('settings', { id: 'main', data: window.settings });
+    syncAutoSyncInputsUI();
+
+    if (!('showDirectoryPicker' in window)) {
+        window.settings.autoSyncEnabled = false;
+        await dbPutRecord('settings', { id: 'main', data: window.settings });
+        syncAutoSyncInputsUI();
+        setAutoSyncStatus('unsupported');
+        closeAutoSyncStartupPopup();
+        if (typeof showCustomAlert === 'function') {
+            showCustomAlert(
+                'محدودیت محیط اجرا',
+                'همگام‌سازی خودکار با فایل روی سیستم نیازمند File System Access API است و در نسخه ویندوز یا مرورگرهای دسکتاپ Chrome / Edge کار می‌کند. در این محیط اطلاعات شما به‌صورت خودکار در پایگاه داده داخلی ذخیره می‌شود و می‌توانید از دکمه «پشتیبان‌گیری» استفاده کنید.'
+            );
+        }
+        return false;
+    }
+
+    let dirHandle = await getSavedBackupFolderHandle();
+    if (dirHandle) {
+        const hasAccess = await verifyDirectoryPermission(dirHandle);
+        if (!hasAccess) dirHandle = null;
+    }
+    if (!dirHandle) {
+        dirHandle = await pickAndSaveNewBackupFolder(true);
+    }
+    if (!dirHandle) {
+        // اگر کاربر انتخاب پوشه را لغو کرد، بدون انتخاب صریح او قابلیت را فعال نکن
+        window.settings.autoSyncEnabled = false;
+        await dbPutRecord('settings', { id: 'main', data: window.settings });
+        stopAutoSyncSafetyInterval();
+        syncAutoSyncInputsUI();
+        setAutoSyncStatus('no-folder');
+        if (typeof showToast === 'function') {
+            showToast('پوشه‌ای انتخاب نشد؛ ذخیره‌سازی خودکار فعال نگردید.', 'error');
+        }
+        return false;
+    }
+
+    window.settings.autoSyncEnabled = true;
+    await dbPutRecord('settings', { id: 'main', data: window.settings });
+    syncAutoSyncInputsUI();
+    closeAutoSyncStartupPopup();
+    startAutoSyncSafetyInterval();
+
+    const minFa = typeof toPersianDigits === 'function' ? toPersianDigits(minutes) : minutes;
+    if (typeof showToast === 'function') {
+        showToast(`ذخیره‌سازی خودکار با فاصله زمانی ${minFa} دقیقه فعال شد.`);
+    }
+
+    autoSyncDirty = true;
+    await performAutoSync();
+    return true;
+}
+
+// کلیک روی «فعلاً غیرفعال» در پنجره کوچک شروع برنامه
+async function disableAutoSyncFromPopup() {
+    const inputEl = document.getElementById('autosync-popup-interval');
+    if (inputEl) {
+        const validation = validateAutoSyncIntervalInput(inputEl.value);
+        // اگر عدد معتبری در فیلد وارد شده بود، همان عدد را برای استفاده‌های بعدی حفظ کن
+        if (validation.valid) {
+            window.settings = window.settings || {};
+            window.settings.autoSyncIntervalMinutes = validation.value;
+        }
+    }
+
+    window.settings = window.settings || {};
+    window.settings.autoSyncEnabled = false;
+    await dbPutRecord('settings', { id: 'main', data: window.settings });
+
+    clearTimeout(autoSyncTimer);
+    stopAutoSyncSafetyInterval();
+    syncAutoSyncInputsUI();
+    setAutoSyncStatus('disabled');
+    closeAutoSyncStartupPopup();
+
+    if (typeof showToast === 'function') {
+        showToast('ذخیره‌سازی خودکار در این نوبت غیرفعال ماند.');
+    }
+    return true;
+}
+
+// در زمان بارگذاری اولیه‌ی برنامه:
+// مقدار فاصله زمانی ذخیره‌سازی خودکار را در رابط کاربری ست می‌کند و پنجره کوچک فعال‌سازی را در گوشه پایین-چپ نمایش می‌دهد.
+// طبق خواسته کاربر، بدون انتخاب صریح کاربر در پنجره شروع برنامه (یا در تنظیمات)، زمان‌بندی خودکار را سرخود آغاز نمی‌کند.
 function initAutoSyncOnStartup() {
+    bindAutoSyncLifecycleHandlers();
+    stopAutoSyncSafetyInterval();
+    clearTimeout(autoSyncTimer);
+
+    syncAutoSyncInputsUI();
+    showAutoSyncStartupPopup();
+
     if (!window.settings || !window.settings.autoSyncEnabled) {
         setAutoSyncStatus('disabled');
         return;
     }
-    startAutoSyncSafetyInterval();
-    // بررسی بی‌صدا (بدون دیالوگ) این‌که آیا اجازه هنوز برقرار است یا نه
+
+    // اگر در نشست قبلی فعال بوده، بررسی می‌کنیم آیا مجوز پوشه از قبل برقرار است یا نیاز به تأیید کلیک کاربر دارد
     getSavedBackupFolderHandle().then(async dirHandle => {
-        if (!dirHandle) { setAutoSyncStatus('no-folder'); return; }
+        if (!dirHandle) {
+            setAutoSyncStatus('no-folder');
+            return;
+        }
         let hasAccess = false;
-        try { hasAccess = (await dirHandle.queryPermission({ mode: 'readwrite' })) === 'granted'; } catch (e) {}
+        try {
+            hasAccess = (await dirHandle.queryPermission({ mode: 'readwrite' })) === 'granted';
+        } catch (e) {
+            hasAccess = false;
+        }
         if (hasAccess) {
             setAutoSyncStatus('synced');
         } else {

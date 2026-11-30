@@ -209,30 +209,61 @@
                              file on disk after every change, with no save dialog and no need to click
                              the backup button. Requires Chrome/Edge (File System Access API). -->
 
-                        <div id="autosync-card" class="mt-6 p-5 bg-emerald-50 border-2 border-dashed border-emerald-200 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-4">
-                            <div class="flex items-center gap-3 text-right">
-                                <div class="w-11 h-11 shrink-0 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center text-xl">
-                                    <i class="fa-solid fa-rotate"></i>
+                        <div id="autosync-card" class="mt-6 p-5 bg-emerald-50 border-2 border-dashed border-emerald-200 rounded-2xl flex flex-col gap-4">
+                            <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                                <div class="flex items-start gap-3 text-right">
+                                    <div class="w-11 h-11 shrink-0 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center text-xl mt-0.5">
+                                        <i class="fa-solid fa-rotate"></i>
+                                    </div>
+                                    <div>
+                                        <h4 class="font-bold text-emerald-800 text-sm flex items-center gap-2">
+                                            همگام‌سازی خودکار با فایل روی سیستم
+                                            <span class="text-[10px] font-bold bg-emerald-200 text-emerald-800 px-2 py-0.5 rounded-full">پیشنهادی</span>
+                                        </h4>
+                                        <p class="text-[11px] text-emerald-700 mt-0.5 max-w-lg leading-relaxed">
+                                            با فعال‌سازی، پس از انتخاب یک پوشه، سامانه بر اساس فاصله زمانی تعیین‌شده (و همچنین پس از تغییرات) به‌طور خودکار و بی‌صدا آخرین وضعیت دیتابیس را در همان فایل ثابت (<code dir="ltr" class="font-mono text-[10px] bg-emerald-100 px-1 py-0.5 rounded">nasim_rahayi_autosync.json</code>) بازنویسی می‌کند.
+                                        </p>
+                                        <p id="autosync-status-text" class="text-[11px] font-bold text-slate-400 mt-1.5">در حال بررسی وضعیت...</p>
+                                        <button id="btn-autosync-reactivate" onclick="reactivateAutoSync()" class="hidden mt-1.5 px-3 py-1 bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-bold rounded-lg transition">
+                                            <i class="fa-solid fa-rotate-right ml-1"></i>فعال‌سازی مجدد
+                                        </button>
+                                    </div>
                                 </div>
-                                <div>
-                                    <h4 class="font-bold text-emerald-800 text-sm flex items-center gap-2">
-                                        همگام‌سازی خودکار با فایل روی سیستم
-                                        <span class="text-[10px] font-bold bg-emerald-200 text-emerald-800 px-2 py-0.5 rounded-full">پیشنهادی</span>
-                                    </h4>
-                                    <p class="text-[11px] text-emerald-700 mt-0.5 max-w-md">
-                                        با فعال‌سازی، پس از انتخاب یک پوشه، سامانه بعد از هر تغییر (و همچنین هر ۵ دقیقه) به‌طور خودکار و بی‌صدا یک نسخه از دیتابیس را در همان پوشه ذخیره می‌کند — دیگر نیازی به کلیک دستی روی «پشتیبان‌گیری» نیست.
-                                    </p>
-                                    <p id="autosync-status-text" class="text-[11px] font-bold text-slate-400 mt-1.5">در حال بررسی وضعیت...</p>
-                                    <button id="btn-autosync-reactivate" onclick="reactivateAutoSync()" class="hidden mt-1.5 px-3 py-1 bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-bold rounded-lg transition">
-                                        <i class="fa-solid fa-rotate-right ml-1"></i>فعال‌سازی مجدد
+                                <label class="relative inline-flex items-center cursor-pointer shrink-0 self-end sm:self-center">
+                                    <input type="checkbox" id="autosync-toggle" onchange="toggleAutoSync(this)" class="sr-only peer">
+                                    <div class="w-12 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:bg-emerald-500 transition-colors"></div>
+                                    <div class="absolute right-1 top-1 bg-white w-4 h-4 rounded-full shadow transition-transform peer-checked:-translate-x-6"></div>
+                                </label>
+                            </div>
+
+                            <div class="pt-3 border-t border-emerald-200/70 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+                                <label for="autosync-interval-input" class="text-xs font-bold text-emerald-900 flex items-center gap-1.5">
+                                    <i class="fa-regular fa-clock text-emerald-600"></i>
+                                    <span>فاصله زمانی ذخیره‌سازی خودکار (دقیقه):</span>
+                                </label>
+                                <div class="flex items-center gap-2">
+                                    <input
+                                        type="text"
+                                        inputmode="numeric"
+                                        id="autosync-interval-input"
+                                        value="5"
+                                        onchange="saveAutoSyncIntervalFromSettings()"
+                                        onkeydown="if(event.key==='Enter'){event.preventDefault();saveAutoSyncIntervalFromSettings();}"
+                                        class="w-24 px-3 py-1.5 text-center text-xs font-bold text-slate-800 bg-white border border-emerald-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                        placeholder="۵"
+                                    >
+                                    <span class="text-[11px] font-bold text-emerald-800">دقیقه</span>
+                                    <button
+                                        type="button"
+                                        id="btn-save-autosync-interval"
+                                        onclick="saveAutoSyncIntervalFromSettings()"
+                                        class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-xl shadow-sm transition flex items-center gap-1"
+                                    >
+                                        <i class="fa-solid fa-check text-[10px]"></i>
+                                        <span>ثبت بازه</span>
                                     </button>
                                 </div>
                             </div>
-                            <label class="relative inline-flex items-center cursor-pointer shrink-0">
-                                <input type="checkbox" id="autosync-toggle" onchange="toggleAutoSync(this)" class="sr-only peer">
-                                <div class="w-12 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:bg-emerald-500 transition-colors"></div>
-                                <div class="absolute right-1 top-1 bg-white w-4 h-4 rounded-full shadow transition-transform peer-checked:-translate-x-6"></div>
-                            </label>
                         </div>
 
                         <!-- NEW: Backup and Restore History Log -->

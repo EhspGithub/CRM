@@ -176,7 +176,8 @@ const defaultSettings = {
     phone: "02166000000",
     mobile: "09120000000",
     description: "مرکز تخصصی درمان سوء مصرف مواد تحت نظارت وزارت بهداشت",
-    autoSyncEnabled: false
+    autoSyncEnabled: false,
+    autoSyncIntervalMinutes: 5
 };
 
 const defaultStaff = {

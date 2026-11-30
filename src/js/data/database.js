@@ -194,6 +194,9 @@ async function loadDataFromIndexedDB() {
         window.settings.autoSyncEnabled = false;
         needsSync = true;
     }
+    if (!Number.isInteger(Number(window.settings.autoSyncIntervalMinutes)) || Number(window.settings.autoSyncIntervalMinutes) < 1) {
+        window.settings.autoSyncIntervalMinutes = 5;
+    }
 
     const staffArr = await dbGetAll('staff');
     window.staff = staffArr.length > 0 ? staffArr[0].data : defaultStaff;
