@@ -1,6 +1,6 @@
 [package]
 name = "nasim-rahayi"
-version = "2.3.1"
+version = "2.4.0"
 description = "Nasim Rahayi addiction-treatment clinic management (Windows)"
 edition = "2021"
 publish = false

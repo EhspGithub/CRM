@@ -96,6 +96,21 @@
         }
     }
 
+    async function saveDirectlyToFolderHandle(dataStr, fileName, dirHandle) {
+        try {
+            const fileHandle = await dirHandle.getFileHandle(fileName, { create: true });
+            const writable = await fileHandle.createWritable();
+            await writable.write(dataStr);
+            await writable.close();
+            logBackupEvent('export', fileName);
+            finalizeBackupUI(fileName);
+            return true;
+        } catch (err) {
+            console.error('Direct folder write failed, falling back to Save dialog:', err);
+            return false;
+        }
+    }
+
     async function exportDatabaseToFolder(dataStr, fileName) {
         let dirHandle = await getSavedBackupFolderHandle();
 
@@ -109,13 +124,15 @@
         }
 
         if (!dirHandle) {
-            // اولین بار (یا نیاز به انتخاب مجدد): ابتدا پوشه‌ی پیش‌فرض تعیین می‌شود
+            // اولین بار (یا نیاز به انتخاب مجدد): ابتدا پوشه‌ی پیش‌فرض تعیین می‌شود و فایل مستقیماً در همان پوشه ذخیره می‌گردد
+            // تا در WebView2 / Chromium توکن تعامل کاربر (User Activation) بین دو دیالوگ متوالی از دست نرود.
             dirHandle = await pickAndSaveNewBackupFolder(true);
             if (!dirHandle) return; // کاربر انصراف داد
+            const savedDirectly = await saveDirectlyToFolderHandle(dataStr, fileName, dirHandle);
+            if (savedDirectly) return;
         }
 
-        // در همه‌ی موارد — چه دفعه‌ی اول و چه دفعات بعد — پنجره‌ی استاندارد «ذخیره» مرورگر باز می‌شود،
-        // دقیقاً داخل همان پوشه (سایر فایل‌های موجود هم قابل مشاهده‌اند)، و کاربر تأیید یا انصراف می‌دهد.
+        // در دفعات بعد، پنجره‌ی استاندارد «ذخیره» مرورگر دقیقاً داخل همان پوشه باز می‌شود
         await saveWithNativeDialog(dataStr, fileName, dirHandle);
     }
 

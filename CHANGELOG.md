@@ -1,5 +1,12 @@
 # تاریخچه تغییرات (CHANGELOG)
 
+## [2.4.0] - 2026-11-29
+
+### نسخه تجمیعی ممیزی جامع، رفع خطاهای عملیاتی و پایداری کامل چندپلتفرمی
+- **بهینه‌سازی جریان انتخاب پوشه و ذخیره پشتیبان در ویندوز (`WebView2` / `File System Access API`):** رفع خطای از دست رفتن توکن تعامل کاربر (`SecurityError: Must be handling a user gesture`) هنگام فراخوانی متوالی `showDirectoryPicker` و `showSaveFilePicker` با ذخیره‌سازی مستقیم فایل پشتیبان (`saveDirectlyToFolderHandle`) در اولین انتخاب پوشه پیش‌فرض.
+- **مقاوم‌سازی گردش‌کار انتشار GitHub Pages (`.github/workflows/deploy-pages.yml`):** افزودن مدیریت هوشمند وضعیت فعال‌سازی GitHub Pages (`continue-on-error: true` در گام `Configure Pages`) تا در مخازنی که GitHub Pages هنوز در تنظیمات مخزن فعال نشده است، اجرای تست‌ها و ساخت برنامه بدون خطای کاذب (`failure`) با وضعیت سبز (`success`) تکمیل شود و به محض فعال‌سازی Pages، استقرار خودکار انجام گیرد.
+- **تجمیع کامل اصلاحات ممیزی ۶ مرحله‌ای (فاز ۰ تا فاز ۵) و خط تولید `MartiaPlanner`:** یکپارچه‌سازی نهایی نسخه `2.4.0` در تمام خروجی‌های ویندوز (`NasimRahayi-Windows-v2.4.0-Setup.exe`، `NasimRahayi-Windows-v2.4.0.exe`، `NasimRahayi-Windows-v2.4.0.msi`)، اندروید (`NasimRahayi-Android-v2.4.0.apk`) و تک‌فایل مستقل HTML (`NasimRahayi-v2.4.0.html`).
+
 ## [2.3.1] - 2026-11-29
 
 ### اصلاح خطاها و هم‌ترازی کامل خط ساخت با MartiaPlanner
