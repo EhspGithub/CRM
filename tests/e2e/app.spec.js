@@ -52,7 +52,7 @@ test('every section of the app opens', async ({ page, isMobile }) => {
     const problems = watchProblems(page);
     await openApp(page);
     for (const tab of TABS) await switchTab(page, tab, isMobile);
-    for (const sub of ['clinic', 'staff', 'data', 'about']) {
+    for (const sub of ['clinic', 'staff', 'data', 'updates', 'about']) {
         await page.locator(`#btn-settings-sub-${sub}`).click();
         await expect(page.locator(`#settings-sub-tab-${sub}`)).toBeVisible();
     }
@@ -87,4 +87,44 @@ test('Excel (CSV) export downloads a file', async ({ page, isMobile }) => {
     ]);
     expect(download.suggestedFilename()).toMatch(/^nasim_rahayi_export_.*\.csv$/);
     expect(problems).toEqual([]);
+});
+
+test('updates are manual and only offer matching public installers', async ({ page, isMobile }) => {
+    const repo = 'EhspGithub/CRM-Nasim-Download';
+    let reply = { status: 404 };
+    let calls = 0;
+    await page.route('https://api.github.com/repos/' + repo + '/releases/latest', route => {
+        calls++;
+        return route.fulfill(reply);
+    });
+    await openApp(page);
+    await switchTab(page, 'settings', isMobile);
+    await page.locator('#btn-settings-sub-updates').click();
+    expect(calls).toBe(0);
+    const check = page.locator('#check-updates');
+    const status = page.locator('#update-status');
+    const links = page.locator('#update-links a');
+    await check.click();
+    await expect(status).toContainText('پیدا نشد');
+    reply = { json: { tag_name: 'v' + await page.locator('#update-version').textContent(), assets: [] } };
+    await check.click();
+    await expect(status).toContainText('به‌روز است');
+    const version = '99.10.0';
+    const files = ['Windows-v99.10.0-Setup.exe', 'Android-v99.10.0.apk'];
+    const assets = files.map(file => ({
+        name: 'NasimRahayi-' + file, size: 100,
+        browser_download_url: 'https://github.com/' + repo + '/releases/download/v' + version + '/NasimRahayi-' + file
+    }));
+    reply = { json: { tag_name: 'v' + version, assets } };
+    await check.click();
+    await expect(links).toHaveCount(isMobile ? 1 : 2);
+    await expect(links.first()).toHaveAttribute('href', assets[isMobile ? 1 : 0].browser_download_url);
+    assets.forEach(asset => { asset.browser_download_url = 'https://example.org/other'; });
+    await check.click();
+    await expect(status).toContainText('دسترس نیست');
+    await expect(links).toHaveCount(0);
+    reply = { status: 503 };
+    await check.click();
+    await expect(status).toContainText('تلاش کنید');
+    await expect(check).toBeEnabled();
 });

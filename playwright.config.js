@@ -1,10 +1,11 @@
 import { defineConfig, devices } from '@playwright/test';
 
-const PORT = 4173;
+const PORT = Number(process.env.TEST_PORT) || 4173;
 
 export default defineConfig({
     testDir: 'tests/e2e',
     timeout: 60_000,
+    expect: { timeout: 7000 },
     retries: process.env.CI ? 1 : 0,
     reporter: process.env.CI ? 'github' : 'list',
     use: {
@@ -12,6 +13,8 @@ export default defineConfig({
         locale: 'fa-IR',
         timezoneId: 'Asia/Tehran',
         acceptDownloads: true,
+        actionTimeout: 8000,
+        launchOptions: process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {},
     },
     projects: [
         { name: 'desktop', use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } } },

@@ -243,6 +243,26 @@ fn db_counts(state: State<'_, DbState>) -> Result<HashMap<String, i64>, String> 
     Ok(out)
 }
 
+#[tauri::command]
+fn open_installer(url: String) -> Result<(), String> {
+    let invalid = "Invalid installer URL";
+    let path = url.strip_prefix("https://github.com/EhspGithub/CRM-Nasim-Download/releases/download/v")
+        .ok_or(invalid)?;
+    let (version, file) = path.split_once('/').ok_or(invalid)?;
+    if version.split('.').count() != 3
+        || !version.split('.').all(|p| !p.is_empty() && p.len() <= 6 && p.bytes().all(|b| b.is_ascii_digit()))
+        || !(file == format!("NasimRahayi-Windows-v{version}-Setup.exe")
+            || file == format!("NasimRahayi-Windows-v{version}.msi"))
+    {
+        return Err(invalid.into());
+    }
+    std::process::Command::new("explorer.exe")
+        .arg(url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
@@ -270,6 +290,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            open_installer,
             db_info,
             db_get_meta,
             db_set_meta,

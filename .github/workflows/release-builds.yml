@@ -54,6 +54,7 @@ jobs:
       - name: Prepare Versioned Windows Binaries & Portable HTML
         shell: bash
         run: |
+          set -euo pipefail
           mkdir -p release-dist
           for f in src-tauri/target/release/bundle/nsis/*.exe; do
             if [ -f "$f" ]; then cp "$f" "release-dist/NasimRahayi-Windows-v${{ steps.pkg.outputs.version }}-Setup.exe"; fi
@@ -68,6 +69,11 @@ jobs:
             cp "dist-standalone/NasimRahayi-v${{ steps.pkg.outputs.version }}.html" "release-dist/NasimRahayi-v${{ steps.pkg.outputs.version }}.html"
           fi
 
+          for suffix in -Setup.exe .msi .exe; do
+            test -s "release-dist/NasimRahayi-Windows-${{ steps.pkg.outputs.tag }}$suffix"
+          done
+          test -s "release-dist/NasimRahayi-${{ steps.pkg.outputs.tag }}.html"
+
       - name: Upload Windows .exe & .msi Artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -79,12 +85,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.pkg.outputs.tag }}
-          name: "NasimRahayi ${{ steps.pkg.outputs.tag }} — نسخه نصبی ویندوز (.exe)، اندروید (.apk) و تک‌فایل HTML"
+          name: "NasimRahayi-${{ steps.pkg.outputs.tag }}"
           body: |
-            ### دانلود نسخه نصبی ویندوز، اندروید و نسخه پرتابل نسیم رهایی (${{ steps.pkg.outputs.tag }})
-            - **فایل نصبی ویندوز (`.exe` / `.msi`):** `NasimRahayi-Windows-${{ steps.pkg.outputs.tag }}-Setup.exe` و `NasimRahayi-Windows-${{ steps.pkg.outputs.tag }}.exe`
-            - **فایل نصبی اندروید (`.apk`):** `NasimRahayi-Android-${{ steps.pkg.outputs.tag }}.apk`
-            - **فایل پرتابل تک‌صفحه‌ای (`.html`):** `NasimRahayi-${{ steps.pkg.outputs.tag }}.html`
+            فایل اندروید پس از امضای محلی اضافه می‌شود. پیش از ارتقا از اطلاعات پشتیبان بگیرید.
+            نسخهٔ اندروید ۲.۵.۰ با کلید دائمی جدید امضا می‌شود و روی ۲.۴.۰ نصب نمی‌شود.
           files: release-dist/*
 
   build-android:
@@ -126,28 +130,22 @@ jobs:
           npm test
           npm run build
 
-      - name: Build Android APK
-        run: gradle -p android assembleRelease --no-daemon
-
-      - name: Sign APK for direct phone installation
+      - name: Build aligned APK for offline signing
         run: |
-          APK_PATH=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          echo "Found APK: $APK_PATH"
-          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)
-          "$BUILD_TOOLS_DIR/zipalign" -f -v -p 4 "$APK_PATH" aligned.apk || cp "$APK_PATH" aligned.apk
-          keytool -genkey -v -keystore nasim-release.keystore -alias nasim -keyalg RSA -keysize 2048 -validity 10000 -storepass nasim123 -keypass nasim123 -dname "CN=NasimRahayi, OU=Clinic, O=NasimRahayi, L=Tehran, S=Tehran, C=IR"
-          "$BUILD_TOOLS_DIR/apksigner" sign --ks nasim-release.keystore --ks-pass pass:nasim123 --key-pass pass:nasim123 --out "NasimRahayi-Android-${{ steps.pkg.outputs.tag }}.apk" aligned.apk
+          set -euo pipefail
+          gradle -p android assembleRelease --no-daemon
+          tools=$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)
+          apk="NasimRahayi-Android-unsigned-${{ steps.pkg.outputs.tag }}.apk"
+          "$tools/zipalign" -f -P 16 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$apk"
+          "$tools/aapt" dump badging "$apk" | grep '^package:' > package-info.txt
+          cat package-info.txt
+          grep -F "name='com.nasimrahayi.clinic'" package-info.txt
+          grep -F "versionName='${{ steps.pkg.outputs.version }}'" package-info.txt
+          test -s "$apk"
 
-      - name: Upload Android APK Artifact
+      - name: Upload unsigned APK for local signing only
         uses: actions/upload-artifact@v4
         with:
-          name: NasimRahayi-Android-v${{ steps.pkg.outputs.version }}
+          name: NasimRahayi-Android-unsigned-v${{ steps.pkg.outputs.version }}
           if-no-files-found: error
-          path: NasimRahayi-Android-${{ steps.pkg.outputs.tag }}.apk
-
-      - name: Publish Android APK to GitHub Releases
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.pkg.outputs.tag }}
-          name: "NasimRahayi ${{ steps.pkg.outputs.tag }} — نسخه نصبی ویندوز (.exe)، اندروید (.apk) و تک‌فایل HTML"
-          files: NasimRahayi-Android-${{ steps.pkg.outputs.tag }}.apk
+          path: NasimRahayi-Android-unsigned-${{ steps.pkg.outputs.tag }}.apk

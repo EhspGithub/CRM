@@ -14,10 +14,29 @@
                         <i class="fa-solid fa-file-excel text-sm"></i>
                         <span>ورود و خروج اطلاعات</span>
                     </button>
+                    <button onclick="switchSettingsSubTab('updates')" id="btn-settings-sub-updates" class="px-5 py-2.5 text-xs font-bold text-slate-500 rounded-xl flex items-center gap-1.5">
+                        <i class="fa-solid fa-rotate text-sm"></i>
+                        <span>به‌روزرسانی</span>
+                    </button>
                     <button onclick="switchSettingsSubTab('about')" id="btn-settings-sub-about" class="px-5 py-2.5 text-xs font-bold text-slate-500 border-b-2 border-transparent transition rounded-xl flex items-center gap-1.5">
                         <i class="fa-solid fa-circle-info text-sm"></i>
                         <span>درباره سامانه</span>
                     </button>
+                </div>
+
+                <div id="settings-sub-tab-updates" class="hidden bg-white p-6 rounded-3xl shadow-sm border border-gray-100 space-y-4">
+                    <div class="flex items-center justify-between flex-wrap gap-4">
+                        <div>
+                            <h3 class="text-base font-extrabold text-slate-800">به‌روزرسانی نسیم رهایی</h3>
+                            <p class="text-sm text-slate-500 mt-2">نسخهٔ فعلی <bdi id="update-version" class="font-bold text-teal-brand">{{APP_VERSION}}</bdi></p>
+                        </div>
+                        <button type="button" id="check-updates" class="bg-teal-brand text-white rounded-xl px-5 py-3 font-bold text-sm disabled:opacity-50">
+                            <i class="fa-solid fa-rotate ml-1"></i> بررسی به‌روزرسانی
+                        </button>
+                    </div>
+                    <p id="update-status" role="status" class="text-sm text-slate-600 leading-7">با زدن دکمه، آخرین انتشار عمومی در گیت‌هاب بررسی می‌شود. اطلاعات کلینیک ارسال نمی‌شود.</p>
+                    <div id="update-links" class="flex flex-wrap gap-3"></div>
+                    <p id="update-help" class="hidden border-t pt-4 text-xs leading-7 text-slate-600">ابتدا از اطلاعات پشتیبان بگیرید. پس از دانلود، برنامه را ببندید و فایل نصبی را اجرا کنید. در ویندوز همان نوع نصاب قبلی را انتخاب کنید. در اندروید گزینهٔ «به‌روزرسانی» را بزنید. اگر نصب انجام نشد، نسخهٔ قبلی را حذف نکنید.</p>
                 </div>
 
                 <!-- Clinic Profile Sub-Tab Container -->

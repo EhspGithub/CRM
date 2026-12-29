@@ -20,6 +20,7 @@ function syncMobileNav(tab) {
 }
 
 function openMobileMenu() {
+    closeAutoSyncStartupPopup();
     const src = document.getElementById('sidebar-backup-status');
     const dst = document.getElementById('mobile-backup-status');
     if (src && dst) { dst.textContent = src.textContent; dst.className = src.className + ' mt-2 text-center'; }
@@ -30,20 +31,15 @@ function closeMobileMenu() {
     if (el) el.classList.add('hidden');
 }
 
-(function wrapSwitchTabForMobile() {
-    const originalSwitchTab = window.switchTab;
-    window.switchTab = function (tabId, keepEditState) {
-        if (typeof originalSwitchTab === 'function') {
-            originalSwitchTab(tabId, keepEditState);
-        }
-        syncMobileNav(tabId);
-        closeMobileMenu();
-        if (isMobileViewport()) {
-            const mainEl = document.querySelector('main');
-            if (mainEl) mainEl.scrollTop = 0;
-        }
-    };
-})();
+function updateMobileNavigation(tabId) {
+    syncMobileNav(tabId);
+    closeMobileMenu();
+    if (isMobileViewport()) {
+        if (tabId !== 'dashboard') closeAutoSyncStartupPopup();
+        const main = document.querySelector('main');
+        if (main) main.scrollTop = 0;
+    }
+}
 
 // برچسب‌گذاری خودکار سلول‌ها از روی سرستون‌ها تا هر ردیف روی گوشی به‌صورت کارت «عنوان: مقدار» دیده شود
 const MOBILE_CARD_TBODIES = ['directory-table-body', 'visits-table-body', 'dispense-table-body', 'opium-table-body', 'rep-review-table-body', 'random-sample-table-body', 'no-nid-modal-body'];

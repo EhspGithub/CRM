@@ -11,7 +11,7 @@ val appVersion = pkg["version"] as String
 val (major, minor, patch) = appVersion.split(".").map { it.toInt() }
 
 // Release signing: set ANDROID_KEYSTORE_FILE / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS to sign
-// with your permanent key (required for installing new versions as updates). Otherwise the debug key is used.
+// with your permanent key (required for installing new versions as updates). Otherwise the release remains unsigned for offline signing.
 val keystoreFile = System.getenv("ANDROID_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }?.let { file(it) }
 
 android {
@@ -40,7 +40,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
@@ -62,6 +62,7 @@ dependencies {
 val buildWeb by tasks.registering(Exec::class) {
     workingDir = rootDir.resolve("..")
     commandLine("node", "scripts/build.mjs")
+    inputs.file(rootDir.resolve("../package.json"))
     inputs.dir(rootDir.resolve("../src"))
     inputs.file(rootDir.resolve("../scripts/build.mjs"))
     outputs.dir(rootDir.resolve("../dist"))

@@ -250,7 +250,7 @@ window.__nrBoot = async () => {
             const btn = document.getElementById('btn-' + id);
             if (btn) btn.onclick = () => window.switchTab(id);
         });
-        ['clinic', 'staff', 'data', 'about', 'security'].forEach(sub => {
+        ['clinic', 'staff', 'data', 'updates', 'about', 'security'].forEach(sub => {
             const btn = document.getElementById('btn-settings-sub-' + sub);
             if (btn) btn.onclick = () => switchSettingsSubTab(sub);
         });
@@ -278,6 +278,7 @@ window.__nrBoot = async () => {
     }
 
     function switchTab(tabId, keepEditState = false) {
+        if (typeof updateMobileNavigation === 'function') updateMobileNavigation(tabId);
         MAIN_TAB_IDS.forEach(id => {
             const tabEl = document.getElementById('tab-' + id);
             if (tabEl) tabEl.classList.add('hidden');
@@ -329,28 +330,12 @@ window.__nrBoot = async () => {
     window.switchTab = switchTab;
 
     function switchSettingsSubTab(subTabId) {
-        const clinicTab = document.getElementById('settings-sub-tab-clinic');
-        const staffTab = document.getElementById('settings-sub-tab-staff');
-        const dataTab = document.getElementById('settings-sub-tab-data');
-        const aboutTab = document.getElementById('settings-sub-tab-about');
-        const securityTab = document.getElementById('settings-sub-tab-security');
-
-        if (securityTab) securityTab.classList.add('hidden');
-        if (clinicTab) clinicTab.classList.add('hidden');
-        if (staffTab) staffTab.classList.add('hidden');
-        if (dataTab) dataTab.classList.add('hidden');
-        if (aboutTab) aboutTab.classList.add('hidden');
+        document.querySelectorAll('#tab-settings [id^="settings-sub-tab-"]').forEach(tab => tab.classList.add('hidden'));
 
         const activeTab = document.getElementById(`settings-sub-tab-${subTabId}`);
         if (activeTab) activeTab.classList.remove('hidden');
 
-        const clinicBtn = document.getElementById('btn-settings-sub-clinic');
-        const staffBtn = document.getElementById('btn-settings-sub-staff');
-        const dataBtn = document.getElementById('btn-settings-sub-data');
-        const aboutBtn = document.getElementById('btn-settings-sub-about');
-        const securityBtn = document.getElementById('btn-settings-sub-security');
-
-        [clinicBtn, staffBtn, dataBtn, aboutBtn, securityBtn].forEach(btn => {
+        document.querySelectorAll('#tab-settings [id^="btn-settings-sub-"]').forEach(btn => {
             if (btn) {
                 btn.className = "px-5 py-2.5 text-xs font-bold text-slate-500 border-b-2 border-transparent transition rounded-xl flex items-center gap-1.5";
             }

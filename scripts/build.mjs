@@ -31,7 +31,8 @@ export function renderPage(file = join(SRC, 'index.html'), used = new Set(), sta
 
 export function build({ quiet = false } = {}) {
     const used = new Set();
-    const html = renderPage(undefined, used);
+    const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+    const html = renderPage(undefined, used).replaceAll('{{APP_VERSION}}', version);
     if (/<!-- @include /.test(html) || used.size < 2) {
         throw new Error(`Unresolved @include directives in built HTML (resolved ${used.size} files)`);
     }
