@@ -48,6 +48,9 @@ jobs:
           npm run build
           npm run build:standalone
 
+      - name: Test native backup on Windows
+        run: cargo test --release --manifest-path src-tauri/Cargo.toml backup::tests
+
       - name: Build Windows (.exe / .msi) via Tauri
         run: npx tauri build
 
@@ -88,7 +91,7 @@ jobs:
           name: "NasimRahayi-${{ steps.pkg.outputs.tag }}"
           body: |
             فایل اندروید پس از امضای محلی اضافه می‌شود. پیش از ارتقا از اطلاعات پشتیبان بگیرید.
-            نسخهٔ اندروید ۲.۵.۰ با کلید دائمی جدید امضا می‌شود و روی ۲.۴.۰ نصب نمی‌شود.
+            کلید امضای اندروید از نسخهٔ ۲.۵.۰ تغییر کرده است.
           files: release-dist/*
 
   build-android:

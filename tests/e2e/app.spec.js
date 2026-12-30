@@ -89,6 +89,32 @@ test('Excel (CSV) export downloads a file', async ({ page, isMobile }) => {
     expect(problems).toEqual([]);
 });
 
+test('Windows backup passes restorable JSON to Tauri, including after a folder change', async ({ page, isMobile }) => {
+    test.skip(isMobile, 'Windows desktop only');
+    await openApp(page);
+    await page.evaluate(() => {
+        let folder = '';
+        window.savedCopies = [];
+        window.__TAURI__ = { core: { invoke: async (command, args) => {
+            if (command === 'backup_folder') return folder;
+            if (command === 'choose_backup_folder') return folder = folder ? 'D:/Second' : 'D:/First';
+            if (command === 'write_auto_backup' || command === 'save_manual_backup') {
+                const payload = JSON.parse(args.data);
+                validateBackupData(payload);
+                window.savedCopies.push({ command, folder, count: payload.patients.length });
+                return command === 'save_manual_backup' ? 'manual.json' : null;
+            }
+            throw Error(command);
+        } } };
+    });
+    expect(await page.evaluate(() => activateAutoSyncFromPopup())).toBe(true);
+    await page.locator('#btn-change-backup-folder').click();
+    await page.locator('#btn-export-backup').click();
+    await expect.poll(() => page.evaluate(() => window.savedCopies.map(x => [x.command, x.folder]))).toEqual([
+        ['write_auto_backup', 'D:/First'], ['write_auto_backup', 'D:/Second'], ['save_manual_backup', 'D:/Second']
+    ]);
+});
+
 test('updates are manual and only offer matching public installers', async ({ page, isMobile }) => {
     const repo = 'EhspGithub/CRM-Nasim-Download';
     let reply = { status: 404 };

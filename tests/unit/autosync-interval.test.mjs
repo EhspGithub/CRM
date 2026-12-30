@@ -6,6 +6,50 @@ import vm from 'node:vm';
 
 const ROOT = process.cwd();
 
+test('Tauri auto-backup uses native storage, preserves dirty state on failure and recovers', async () => {
+    const writes = [];
+    let selected = null;
+    let locked = false;
+    const ctx = createAutoSyncSandbox({
+        settings: { autoSyncEnabled: false, autoSyncIntervalMinutes: 5 },
+        dbPutRecord: async () => {},
+        showToast: () => {},
+        buildBackupPayload: () => ({ patients: [{ name: 'آزمایشی' }], visits: [], settings: {} }),
+        __TAURI__: { core: { invoke: async (command, args) => {
+            if (command === 'backup_folder') return selected;
+            if (command === 'choose_backup_folder') return selected = 'D:/نسیم';
+            assert.equal(command, 'write_auto_backup');
+            assert.deepEqual(Object.keys(args), ['data']);
+            if (locked) throw new Error('فایل قفل است');
+            writes.push(JSON.parse(args.data));
+        } } }
+    });
+    loadScript(ctx, 'src/js/core/backup-status-audit.js');
+    assert.equal(await ctx.activateAutoSyncFromPopup(), true);
+    assert.equal(writes[0].patients[0].name, 'آزمایشی');
+    assert.equal(ctx.document.getElementById('native-backup-path').textContent, selected);
+    locked = true;
+    assert.equal(await ctx.performAutoSync(), false);
+    assert.equal(vm.runInContext('autoSyncDirty', ctx), true);
+    assert.match(ctx.document.getElementById('autosync-status-text').textContent, /قفل/);
+    assert.ok(![...ctx.__activeTimeouts.values()].some(timer => timer.ms === 4000));
+    locked = false;
+    await ctx.reactivateAutoSync();
+    assert.equal(writes.length, 2);
+    assert.equal(vm.runInContext('autoSyncDirty', ctx), false);
+});
+
+test('Tauri folder cancellation leaves auto-backup off and starts no timer', async () => {
+    const ctx = createAutoSyncSandbox({
+        settings: { autoSyncEnabled: false }, dbPutRecord: async () => {},
+        __TAURI__: { core: { invoke: async () => null } }
+    });
+    loadScript(ctx, 'src/js/core/backup-status-audit.js');
+    assert.equal(await ctx.activateAutoSyncFromPopup(), false);
+    assert.equal(ctx.settings.autoSyncEnabled, false);
+    assert.equal(ctx.__activeIntervals.size, 0);
+});
+
 function createAutoSyncSandbox(overrides = {}) {
     const elements = new Map();
     function getOrCreateEl(id) {

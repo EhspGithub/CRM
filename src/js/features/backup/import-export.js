@@ -56,6 +56,15 @@
 
     // Button in the top toolbar — lets the user change the saved backup folder at any time.
     async function changeBackupFolder() {
+        if (nativeBackupAvailable()) {
+            if (!await selectNativeBackupFolder(true)) return;
+            if (window.settings?.autoSyncEnabled) {
+                await reactivateAutoSync();
+            } else {
+                showToast('پوشهٔ پشتیبان انتخاب شد.');
+            }
+            return;
+        }
         if (!('showDirectoryPicker' in window)) {
             showCustomAlert("عدم پشتیبانی مرورگر", "مرورگر فعلی از انتخاب پوشه پیش‌فرض پشتیبان‌گیری پشتیبانی نمی‌کند. لطفاً از مرورگر Google Chrome یا Microsoft Edge استفاده کنید.");
             return;
@@ -162,7 +171,20 @@
         const payload = buildBackupPayload();
 
         const dataStr = JSON.stringify(payload, null, 4);
-        const fileName = `nasim_rahayi_backup_${getBackupTimestampString()}.json`;
+        const timestamp = getBackupTimestampString();
+        if (nativeBackupAvailable()) {
+            try {
+                const name = await window.__TAURI__.core.invoke('save_manual_backup', { data: dataStr, timestamp });
+                if (name) {
+                    logBackupEvent('export', name);
+                    finalizeBackupUI(name);
+                }
+            } catch (e) {
+                showToast(String(e), 'error');
+            }
+            return;
+        }
+        const fileName = `nasim_rahayi_backup_${timestamp}.json`;
 
         if ('showSaveFilePicker' in window && 'showDirectoryPicker' in window) {
             // ترجیحی: پنجره‌ی ذخیره‌سازی همیشه داخل همان پوشه‌ی پیش‌فرض باز می‌شود

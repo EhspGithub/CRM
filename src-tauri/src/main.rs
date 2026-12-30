@@ -2,6 +2,8 @@
 // backed by a local WAL-mode SQLite database (%LOCALAPPDATA%\com.nasimrahayi.clinic\nasim-rahayi.db).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod backup;
+
 use std::collections::HashMap;
 use std::fs;
 use std::sync::Mutex;
@@ -290,6 +292,10 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            backup::backup_folder,
+            backup::choose_backup_folder,
+            backup::write_auto_backup,
+            backup::save_manual_backup,
             open_installer,
             db_info,
             db_get_meta,

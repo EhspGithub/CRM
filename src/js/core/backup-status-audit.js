@@ -112,9 +112,42 @@ function bindAutoSyncLifecycleHandlers() {
     });
 }
 
+function nativeBackupAvailable() {
+    return typeof window.__TAURI__?.core?.invoke === 'function';
+}
+
+function supportsAutoSync() {
+    return nativeBackupAvailable() || 'showDirectoryPicker' in window;
+}
+
+function showBackupPath(path) {
+    const el = document.getElementById('native-backup-path');
+    if (el) el.textContent = path || '';
+}
+
+async function selectNativeBackupFolder(force = false) {
+    try {
+        const invoke = window.__TAURI__.core.invoke;
+        const path = (!force && await invoke('backup_folder')) || await invoke('choose_backup_folder');
+        if (path) showBackupPath(path);
+        return path;
+    } catch (e) {
+        setAutoSyncStatus('error', String(e));
+        showToast(String(e), 'error');
+        return null;
+    }
+}
+
+async function ensureBackupFolder() {
+    if (nativeBackupAvailable()) return selectNativeBackupFolder();
+    const handle = await getSavedBackupFolderHandle();
+    if (handle && await verifyDirectoryPermission(handle)) return handle;
+    return pickAndSaveNewBackupFolder(true);
+}
+
 async function performAutoSync() {
     if (!window.settings || !window.settings.autoSyncEnabled) return false;
-    if (!('showDirectoryPicker' in window)) {
+    if (!supportsAutoSync()) {
         setAutoSyncStatus('unsupported');
         return false;
     }
@@ -124,45 +157,41 @@ async function performAutoSync() {
         return false;
     }
 
-    const dirHandle = await getSavedBackupFolderHandle();
-    if (!dirHandle) {
-        // هنوز هیچ پوشه‌ای انتخاب نشده — چیزی برای نوشتن نیست؛ وضعیت را نشان بده و خارج شو
-        setAutoSyncStatus('no-folder');
-        return false;
-    }
-
-    let hasAccess = false;
-    try {
-        // فقط queryPermission (بدون prompt) — این تابع به ژست کاربر نیاز ندارد، برخلاف
-        // requestPermission که ممکن است بدون کلیک واقعی کاربر رد شود.
-        hasAccess = (await dirHandle.queryPermission({ mode: 'readwrite' })) === 'granted';
-    } catch (e) {
-        hasAccess = false;
-    }
-
-    if (!hasAccess) {
-        autoSyncPermissionLost = true;
-        setAutoSyncStatus('permission-needed');
-        // بازگشت به هشدار دستی تا کاربر بی‌خبر از ذخیره نشدن تغییرات نماند
-        if (typeof highlightBackupButton === 'function') highlightBackupButton();
-        setSidebarBackupStatus(true);
-        return false;
-    }
-
     autoSyncInProgress = true;
-    // پیش از شروع I/O دیسک، وضعیت dirty را صفر می‌کنیم تا اگر در حین نوشتن تغییر جدیدی
-    // در برنامه رخ داد، پرچم دوباره true شود و از قلم نیفتد.
     autoSyncDirty = false;
-
+    let saved = false;
     try {
-        // استفاده از JSON فشرده (بدون فاصله‌گذاری ۴تایی) برای بهینه‌سازی سرعت سریال‌سازی و حجم فایل خودکار
-        // نوشتن همیشه روی همان فایل ثابت (AUTO_SYNC_FILENAME) انجام می‌شود تا فایل‌های تکراری ایجاد نشوند.
-        const dataStr = JSON.stringify(buildBackupPayload());
-        const fileHandle = await dirHandle.getFileHandle(AUTO_SYNC_FILENAME, { create: true });
-        const writable = await fileHandle.createWritable();
-        await writable.write(dataStr);
-        await writable.close();
+        if (nativeBackupAvailable()) {
+            await window.__TAURI__.core.invoke('write_auto_backup', {
+                data: JSON.stringify(buildBackupPayload())
+            });
+        } else {
+            const dirHandle = await getSavedBackupFolderHandle();
+            if (!dirHandle) {
+                setAutoSyncStatus('no-folder');
+                return false;
+            }
+            let hasAccess = false;
+            try {
+                hasAccess = (await dirHandle.queryPermission({ mode: 'readwrite' })) === 'granted';
+            } catch {
+                // A revoked browser handle also needs a user gesture.
+            }
+            if (!hasAccess) {
+                autoSyncPermissionLost = true;
+                setAutoSyncStatus('permission-needed');
+                if (typeof highlightBackupButton === 'function') highlightBackupButton();
+                setSidebarBackupStatus(true);
+                return false;
+            }
+            const fileHandle = await dirHandle.getFileHandle(AUTO_SYNC_FILENAME, { create: true });
+            const writable = await fileHandle.createWritable();
+            await writable.write(JSON.stringify(buildBackupPayload()));
+            await writable.close();
+        }
 
+        saved = true;
+        if (!window.settings.autoSyncEnabled) return true;
         autoSyncPermissionLost = false;
         autoSyncLastSyncedTime = new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
         setAutoSyncStatus('synced');
@@ -184,23 +213,24 @@ async function performAutoSync() {
     } catch (e) {
         console.error('Auto-sync write failed:', e);
         autoSyncDirty = true;
-        setAutoSyncStatus('error');
+        const reason = nativeBackupAvailable() ? String(e) : '';
+        setAutoSyncStatus('error', reason);
         if (typeof highlightBackupButton === 'function') highlightBackupButton();
         setSidebarBackupStatus(true);
         if (typeof showToast === 'function') {
-            showToast('خطا در ذخیره‌سازی خودکار فایل پشتیبان. اطلاعات شما در برنامه محفوظ است.', 'error');
+            showToast(reason || 'خطا در ذخیره‌سازی خودکار فایل پشتیبان. اطلاعات شما در برنامه محفوظ است.', 'error');
         }
         return false;
     } finally {
         autoSyncInProgress = false;
-        if (autoSyncDirty && window.settings && window.settings.autoSyncEnabled && !autoSyncPermissionLost) {
+        if (saved && autoSyncDirty && window.settings && window.settings.autoSyncEnabled && !autoSyncPermissionLost) {
             scheduleAutoSync();
         }
     }
 }
 
 // وضعیت همگام‌سازی خودکار را در کارت تنظیمات (در صورت باز بودن آن تب) به‌روز می‌کند
-function setAutoSyncStatus(state) {
+function setAutoSyncStatus(state, reason = '') {
     const el = document.getElementById('autosync-status-text');
     const btn = document.getElementById('btn-autosync-reactivate');
     if (!el) return;
@@ -210,6 +240,11 @@ function setAutoSyncStatus(state) {
     if (btn) btn.classList.add('hidden');
 
     switch (state) {
+        case 'ready':
+            el.textContent = 'برای شروع پشتیبان‌گیری در این نشست، فعال‌سازی را بزنید.';
+            el.className = 'text-[11px] font-bold text-slate-600 mt-1.5';
+            if (btn) btn.classList.remove('hidden');
+            break;
         case 'synced':
             el.textContent = `همگام‌سازی خودکار فعال (هر ${intervalFa} دقیقه) — آخرین ذخیره موفق: ${typeof toPersianDigits === 'function' ? toPersianDigits(now) : now}`;
             el.className = 'text-[11px] font-bold text-emerald-600 mt-1.5';
@@ -225,7 +260,7 @@ function setAutoSyncStatus(state) {
             if (btn) btn.classList.remove('hidden');
             break;
         case 'error':
-            el.textContent = 'همگام‌سازی خودکار با خطا مواجه شد. لطفاً دسترسی پوشه را بررسی و دوباره تلاش کنید.';
+            el.textContent = reason || 'همگام‌سازی خودکار با خطا مواجه شد. لطفاً دسترسی پوشه را بررسی و دوباره تلاش کنید.';
             el.className = 'text-[11px] font-bold text-rose-600 mt-1.5';
             if (btn) btn.classList.remove('hidden');
             break;
@@ -265,7 +300,7 @@ async function saveAutoSyncIntervalFromSettings() {
     if (window.settings.autoSyncEnabled) {
         // توقف زمان‌بندی قبلی و اعمال فوری زمان‌بندی جدید
         startAutoSyncSafetyInterval();
-        setAutoSyncStatus(autoSyncPermissionLost ? 'permission-needed' : 'synced');
+        await performAutoSync();
     } else {
         setAutoSyncStatus('disabled');
     }
@@ -295,21 +330,14 @@ async function toggleAutoSync(checkboxEl) {
             window.settings.autoSyncIntervalMinutes = validation.value;
         }
 
-        if (!('showDirectoryPicker' in window)) {
+        if (!supportsAutoSync()) {
             showCustomAlert("عدم پشتیبانی محیط فعلی", "همگام‌سازی خودکار با فایل روی دیسک به قابلیت File System Access API نیاز دارد و در نسخه ویندوز یا مرورگرهای دسکتاپ Google Chrome / Microsoft Edge قابل استفاده است. در این محیط لطفاً از دکمه «پشتیبان‌گیری» استفاده کنید.");
             checkboxEl.checked = false;
             setAutoSyncStatus('unsupported');
             return;
         }
 
-        let dirHandle = await getSavedBackupFolderHandle();
-        if (dirHandle) {
-            const hasAccess = await verifyDirectoryPermission(dirHandle);
-            if (!hasAccess) dirHandle = null;
-        }
-        if (!dirHandle) {
-            dirHandle = await pickAndSaveNewBackupFolder(true);
-        }
+        const dirHandle = await ensureBackupFolder();
         if (!dirHandle) {
             // کاربر پوشه‌ای انتخاب نکرد (انصراف داد)
             checkboxEl.checked = false;
@@ -321,9 +349,8 @@ async function toggleAutoSync(checkboxEl) {
         syncAutoSyncInputsUI();
         closeAutoSyncStartupPopup();
         startAutoSyncSafetyInterval();
-        showToast('همگام‌سازی خودکار فعال شد.');
         autoSyncDirty = true;
-        await performAutoSync();
+        if (await performAutoSync()) showToast('همگام‌سازی خودکار فعال شد.');
     } else {
         window.settings.autoSyncEnabled = false;
         await dbPutRecord('settings', { id: 'main', data: window.settings });
@@ -337,18 +364,11 @@ async function toggleAutoSync(checkboxEl) {
 
 // دکمه‌ی «فعال‌سازی مجدد» وقتی اجازه‌ی پوشه در یک نشست جدید منقضی شده یا پوشه‌ای انتخاب نشده است
 async function reactivateAutoSync() {
-    if (!('showDirectoryPicker' in window)) {
+    if (!supportsAutoSync()) {
         showCustomAlert("عدم پشتیبانی محیط فعلی", "همگام‌سازی خودکار با فایل روی دیسک فقط در نسخه ویندوز یا مرورگرهای دسکتاپ Google Chrome / Microsoft Edge پشتیبانی می‌شود.");
         return;
     }
-    let dirHandle = await getSavedBackupFolderHandle();
-    if (dirHandle) {
-        const hasAccess = await verifyDirectoryPermission(dirHandle);
-        if (!hasAccess) dirHandle = null;
-    }
-    if (!dirHandle) {
-        dirHandle = await pickAndSaveNewBackupFolder(true);
-    }
+    const dirHandle = await ensureBackupFolder();
     if (!dirHandle) {
         showToast('پوشه‌ای برای همگام‌سازی خودکار انتخاب نشد.', 'error');
         return;
@@ -394,7 +414,7 @@ async function activateAutoSyncFromPopup() {
     await dbPutRecord('settings', { id: 'main', data: window.settings });
     syncAutoSyncInputsUI();
 
-    if (!('showDirectoryPicker' in window)) {
+    if (!supportsAutoSync()) {
         window.settings.autoSyncEnabled = false;
         await dbPutRecord('settings', { id: 'main', data: window.settings });
         syncAutoSyncInputsUI();
@@ -409,14 +429,7 @@ async function activateAutoSyncFromPopup() {
         return false;
     }
 
-    let dirHandle = await getSavedBackupFolderHandle();
-    if (dirHandle) {
-        const hasAccess = await verifyDirectoryPermission(dirHandle);
-        if (!hasAccess) dirHandle = null;
-    }
-    if (!dirHandle) {
-        dirHandle = await pickAndSaveNewBackupFolder(true);
-    }
+    const dirHandle = await ensureBackupFolder();
     if (!dirHandle) {
         // اگر کاربر انتخاب پوشه را لغو کرد، بدون انتخاب صریح او قابلیت را فعال نکن
         window.settings.autoSyncEnabled = false;
@@ -436,13 +449,13 @@ async function activateAutoSyncFromPopup() {
     closeAutoSyncStartupPopup();
     startAutoSyncSafetyInterval();
 
+    autoSyncDirty = true;
+    if (!await performAutoSync()) return false;
     const minFa = typeof toPersianDigits === 'function' ? toPersianDigits(minutes) : minutes;
     if (typeof showToast === 'function') {
         showToast(`ذخیره‌سازی خودکار با فاصله زمانی ${minFa} دقیقه فعال شد.`);
     }
 
-    autoSyncDirty = true;
-    await performAutoSync();
     return true;
 }
 
@@ -490,6 +503,16 @@ function initAutoSyncOnStartup() {
         return;
     }
 
+    if (nativeBackupAvailable()) {
+        window.__TAURI__.core.invoke('backup_folder').then(path => {
+            showBackupPath(path);
+            if (autoSyncIntervalId === null && window.settings.autoSyncEnabled) {
+                setAutoSyncStatus(path ? 'ready' : 'no-folder');
+            }
+        }).catch(e => setAutoSyncStatus('error', String(e)));
+        return;
+    }
+
     // اگر در نشست قبلی فعال بوده، بررسی می‌کنیم آیا مجوز پوشه از قبل برقرار است یا نیاز به تأیید کلیک کاربر دارد
     getSavedBackupFolderHandle().then(async dirHandle => {
         if (!dirHandle) {
@@ -503,7 +526,7 @@ function initAutoSyncOnStartup() {
             hasAccess = false;
         }
         if (hasAccess) {
-            setAutoSyncStatus('synced');
+            setAutoSyncStatus('ready');
         } else {
             autoSyncPermissionLost = true;
             setAutoSyncStatus('permission-needed');
