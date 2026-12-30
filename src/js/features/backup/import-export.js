@@ -56,7 +56,7 @@
 
     // Button in the top toolbar — lets the user change the saved backup folder at any time.
     async function changeBackupFolder() {
-        if (nativeBackupAvailable()) {
+        if (androidBackupAvailable() || nativeBackupAvailable()) {
             if (!await selectNativeBackupFolder(true)) return;
             if (window.settings?.autoSyncEnabled) {
                 await reactivateAutoSync();

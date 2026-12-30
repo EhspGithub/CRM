@@ -116,8 +116,38 @@ function nativeBackupAvailable() {
     return typeof window.__TAURI__?.core?.invoke === 'function';
 }
 
+function androidBackupAvailable() {
+    return typeof window.NRAndroid?.chooseBackupFolder === 'function'
+        && typeof window.NRAndroid?.backupFolder === 'function'
+        && typeof window.NRAndroid?.writeAutoBackup === 'function';
+}
+
+let backupRequestId = 0;
+function invokeBackup(command, args) {
+    if (!androidBackupAvailable()) return window.__TAURI__.core.invoke(command, args);
+    const id = ++backupRequestId;
+    return new Promise((resolve, reject) => {
+        function result(event) {
+            if (event.detail?.id !== id) return;
+            window.removeEventListener('nasim-backup-result', result);
+            if (event.detail.error) reject(new Error(event.detail.error));
+            else resolve(event.detail.path);
+        }
+        window.addEventListener('nasim-backup-result', result);
+        try {
+            if (command === 'backup_folder') window.NRAndroid.backupFolder(id);
+            else if (command === 'choose_backup_folder') window.NRAndroid.chooseBackupFolder(id);
+            else if (command === 'write_auto_backup') window.NRAndroid.writeAutoBackup(id, args.data);
+            else throw new Error('Unknown backup command');
+        } catch (e) {
+            window.removeEventListener('nasim-backup-result', result);
+            reject(e);
+        }
+    });
+}
+
 function supportsAutoSync() {
-    return nativeBackupAvailable() || 'showDirectoryPicker' in window;
+    return androidBackupAvailable() || nativeBackupAvailable() || 'showDirectoryPicker' in window;
 }
 
 function showBackupPath(path) {
@@ -127,19 +157,19 @@ function showBackupPath(path) {
 
 async function selectNativeBackupFolder(force = false) {
     try {
-        const invoke = window.__TAURI__.core.invoke;
-        const path = (!force && await invoke('backup_folder')) || await invoke('choose_backup_folder');
+        const path = (!force && await invokeBackup('backup_folder')) || await invokeBackup('choose_backup_folder');
         if (path) showBackupPath(path);
         return path;
     } catch (e) {
-        setAutoSyncStatus('error', String(e));
-        showToast(String(e), 'error');
-        return null;
+        const message = String(e.message || e);
+        setAutoSyncStatus('error', message);
+        showToast(message, 'error');
+        return false;
     }
 }
 
 async function ensureBackupFolder() {
-    if (nativeBackupAvailable()) return selectNativeBackupFolder();
+    if (androidBackupAvailable() || nativeBackupAvailable()) return selectNativeBackupFolder();
     const handle = await getSavedBackupFolderHandle();
     if (handle && await verifyDirectoryPermission(handle)) return handle;
     return pickAndSaveNewBackupFolder(true);
@@ -161,8 +191,8 @@ async function performAutoSync() {
     autoSyncDirty = false;
     let saved = false;
     try {
-        if (nativeBackupAvailable()) {
-            await window.__TAURI__.core.invoke('write_auto_backup', {
+        if (androidBackupAvailable() || nativeBackupAvailable()) {
+            await invokeBackup('write_auto_backup', {
                 data: JSON.stringify(buildBackupPayload())
             });
         } else {
@@ -213,7 +243,7 @@ async function performAutoSync() {
     } catch (e) {
         console.error('Auto-sync write failed:', e);
         autoSyncDirty = true;
-        const reason = nativeBackupAvailable() ? String(e) : '';
+        const reason = androidBackupAvailable() || nativeBackupAvailable() ? String(e.message || e) : '';
         setAutoSyncStatus('error', reason);
         if (typeof highlightBackupButton === 'function') highlightBackupButton();
         setSidebarBackupStatus(true);
@@ -369,6 +399,7 @@ async function reactivateAutoSync() {
         return;
     }
     const dirHandle = await ensureBackupFolder();
+    if (dirHandle === false) return;
     if (!dirHandle) {
         showToast('پوشه‌ای برای همگام‌سازی خودکار انتخاب نشد.', 'error');
         return;
@@ -430,6 +461,7 @@ async function activateAutoSyncFromPopup() {
     }
 
     const dirHandle = await ensureBackupFolder();
+    if (dirHandle === false) return false;
     if (!dirHandle) {
         // اگر کاربر انتخاب پوشه را لغو کرد، بدون انتخاب صریح او قابلیت را فعال نکن
         window.settings.autoSyncEnabled = false;
@@ -492,6 +524,9 @@ async function disableAutoSyncFromPopup() {
 // طبق خواسته کاربر، بدون انتخاب صریح کاربر در پنجره شروع برنامه (یا در تنظیمات)، زمان‌بندی خودکار را سرخود آغاز نمی‌کند.
 function initAutoSyncOnStartup() {
     bindAutoSyncLifecycleHandlers();
+    if (androidBackupAvailable()) {
+        document.getElementById('android-backup-folder')?.classList.remove('hidden');
+    }
     stopAutoSyncSafetyInterval();
     clearTimeout(autoSyncTimer);
 
@@ -503,8 +538,8 @@ function initAutoSyncOnStartup() {
         return;
     }
 
-    if (nativeBackupAvailable()) {
-        window.__TAURI__.core.invoke('backup_folder').then(path => {
+    if (androidBackupAvailable() || nativeBackupAvailable()) {
+        invokeBackup('backup_folder').then(path => {
             showBackupPath(path);
             if (autoSyncIntervalId === null && window.settings.autoSyncEnabled) {
                 setAutoSyncStatus(path ? 'ready' : 'no-folder');

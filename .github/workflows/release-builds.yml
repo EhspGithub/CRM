@@ -48,8 +48,8 @@ jobs:
           npm run build
           npm run build:standalone
 
-      - name: Test native backup on Windows
-        run: cargo test --release --manifest-path src-tauri/Cargo.toml backup::tests
+      - name: Test native backup and update on Windows
+        run: cargo test --release --manifest-path src-tauri/Cargo.toml
 
       - name: Build Windows (.exe / .msi) via Tauri
         run: npx tauri build

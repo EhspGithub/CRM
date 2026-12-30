@@ -242,6 +242,12 @@
                                         <p class="text-[11px] text-emerald-700 mt-0.5 max-w-lg leading-relaxed">
                                             با فعال‌سازی، پس از انتخاب یک پوشه، سامانه بر اساس فاصله زمانی تعیین‌شده (و همچنین پس از تغییرات) به‌طور خودکار و بی‌صدا آخرین وضعیت دیتابیس را در همان فایل ثابت (<code dir="ltr" class="font-mono text-[10px] bg-emerald-100 px-1 py-0.5 rounded">nasim_rahayi_autosync.json</code>) بازنویسی می‌کند.
                                         </p>
+                                        <div id="android-backup-folder" class="hidden mt-2">
+                                            <button type="button" onclick="changeBackupFolder()" class="rounded-xl px-3 py-2 bg-teal-brand text-white font-bold text-xs">
+                                                <i class="fa-solid fa-folder-open ml-1"></i>انتخاب یا تغییر پوشهٔ پشتیبان
+                                            </button>
+                                            <p class="mt-2 text-xs leading-6 text-slate-600">یک پوشهٔ اختصاصی و امن در «اسناد» گوشی بسازید و دسترسی به آن را تأیید کنید. ذخیرهٔ زمان‌بندی‌شده هنگام اجرای برنامه انجام می‌شود.</p>
+                                        </div>
                                         <p id="native-backup-path" dir="ltr" class="text-xs text-right break-all text-slate-600"></p>
                                         <p id="autosync-status-text" class="text-[11px] font-bold text-slate-400 mt-1.5">در حال بررسی وضعیت...</p>
                                         <button id="btn-autosync-reactivate" onclick="reactivateAutoSync()" class="hidden mt-1.5 px-3 py-1 bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-bold rounded-lg transition">

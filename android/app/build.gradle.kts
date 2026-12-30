@@ -54,6 +54,7 @@ android {
 }
 
 dependencies {
+    implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.activity:activity:1.10.1")
 }

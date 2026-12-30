@@ -56,6 +56,29 @@ public class MainActivity extends ComponentActivity {
     private ValueCallback<Uri[]> pendingFileCallback;
     private byte[] pendingSaveBytes;
     private long lastBackPress;
+    private BackupFolder backups;
+    private final java.util.concurrent.ExecutorService backupWorker =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+    private int pendingFolderRequest;
+    private final ActivityResultLauncher<Intent> folderPicker = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(), result -> {
+                int id = pendingFolderRequest;
+                pendingFolderRequest = 0;
+                Intent intent = result.getData();
+                if (id == 0) return;
+                if (result.getResultCode() != RESULT_OK || intent == null || intent.getData() == null) {
+                    backupResult(id, null, null);
+                    return;
+                }
+                backupWorker.execute(() -> {
+                    try {
+                        backupResult(id, backups.remember(intent.getData(), intent.getFlags()), null);
+                    } catch (Exception e) {
+                        backupResult(id, null, "دسترسی پایدار به پوشه ممکن نیست. یک زیرپوشه در اسناد گوشی انتخاب کنید.");
+                    }
+                });
+            });
+    private final java.util.concurrent.atomic.AtomicBoolean installing = new java.util.concurrent.atomic.AtomicBoolean();
 
     private final ActivityResultLauncher<Intent> openFileLauncher = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(), result -> {
@@ -84,6 +107,7 @@ public class MainActivity extends ComponentActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        backups = new BackupFolder(this);
 
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             WebView.setWebContentsDebuggingEnabled(true);
@@ -196,6 +220,7 @@ public class MainActivity extends ComponentActivity {
 
     @Override
     protected void onDestroy() {
+        backupWorker.shutdown();
         if (webView != null) webView.destroy();
         if (sqliteStore != null) sqliteStore.close();
         super.onDestroy();
@@ -217,8 +242,110 @@ public class MainActivity extends ComponentActivity {
         }
     }
 
+    private void updateResult(String result) {
+        installing.set(false);
+        if (!isFinishing() && !isDestroyed()) {
+            webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('nasim-update',{detail:"
+                    + JSONObject.quote(result) + "}))", null);
+        }
+    }
+
+    private void beginUpdate(String version, String digest) {
+        if (!installing.compareAndSet(false, true)) return;
+        if (android.os.Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())));
+                updateResult("permission");
+            } catch (Exception e) {
+                updateResult("failed");
+            }
+            return;
+        }
+        new Thread(() -> {
+            try {
+                Uri uri = UpdateInstaller.download(this, version, digest);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW)
+                                .setDataAndType(uri, "application/vnd.android.package-archive")
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                        updateResult("opened");
+                    } catch (Exception e) {
+                        updateResult("failed");
+                    }
+                });
+            } catch (SecurityException e) {
+                runOnUiThread(() -> updateResult("invalid"));
+            } catch (Exception e) {
+                runOnUiThread(() -> updateResult("failed"));
+            }
+        }, "NasimUpdate").start();
+    }
+
+    private void backupResult(int id, String path, String error) {
+        runOnUiThread(() -> {
+            if (isDestroyed() || isFinishing()) return;
+            String value = path == null ? "null" : JSONObject.quote(path);
+            String failure = error == null ? "null" : JSONObject.quote(error);
+            webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('nasim-backup-result',"
+                    + "{detail:{id:" + id + ",path:" + value + ",error:" + failure + "}}))", null);
+        });
+    }
+
     /** Called from android_bridge.js (on a background thread). */
     private class Bridge {
+        @JavascriptInterface
+        public void chooseBackupFolder(int id) {
+            runOnUiThread(() -> {
+                if (pendingFolderRequest != 0) {
+                    backupResult(id, null, "پنجرهٔ انتخاب پوشه باز است.");
+                    return;
+                }
+                pendingFolderRequest = id;
+                try {
+                    folderPicker.launch(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                            .addFlags(BackupFolder.ACCESS | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                                    | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION));
+                } catch (Exception e) {
+                    pendingFolderRequest = 0;
+                    backupResult(id, null, "انتخاب‌گر پوشهٔ اندروید باز نشد.");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void backupFolder(int id) {
+            backupWorker.execute(() -> {
+                try { backupResult(id, backups.current(), null); }
+                catch (Exception e) { backupResult(id, null, null); }
+            });
+        }
+
+        @JavascriptInterface
+        public void writeAutoBackup(int id, String data) {
+            backupWorker.execute(() -> {
+                try {
+                    backups.write(data);
+                    backupResult(id, null, null);
+                } catch (SecurityException e) {
+                    backupResult(id, null, "دسترسی به پوشه قطع شده است. پوشهٔ پشتیبان را دوباره انتخاب کنید.");
+                } catch (IllegalStateException e) {
+                    backupResult(id, null, "empty".equals(e.getMessage())
+                            ? "فهرست پرونده‌ها خالی است. برای حفظ پشتیبان قبلی، پوشه‌ای خالی انتخاب کنید."
+                            : "پوشهٔ پشتیبان در دسترس نیست.");
+                } catch (Exception e) {
+                    backupResult(id, null, "ذخیرهٔ پشتیبان انجام نشد. فضای خالی و امکان نوشتن و تغییر نام فایل در پوشه را بررسی کنید.");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void installUpdate(String version, String digest) {
+            runOnUiThread(() -> beginUpdate(version, digest));
+        }
+
         @JavascriptInterface
         public void saveFile(String name, String mime, String base64) {
             byte[] bytes = Base64.decode(base64, Base64.DEFAULT);

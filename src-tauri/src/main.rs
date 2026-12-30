@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod backup;
+mod update;
 
 use std::collections::HashMap;
 use std::fs;
@@ -296,6 +297,7 @@ fn main() {
             backup::choose_backup_folder,
             backup::write_auto_backup,
             backup::save_manual_backup,
+            update::install_update,
             open_installer,
             db_info,
             db_get_meta,

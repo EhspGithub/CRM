@@ -120,6 +120,52 @@ test('Excel (CSV) export downloads a file', async ({ page, isMobile }) => {
     expect(problems).toEqual([]);
 });
 
+test('Android auto-backup uses the system folder, handles cancellation and retries after access loss', async ({ page, isMobile }) => {
+    test.skip(!isMobile, 'Android WebView only');
+    await openApp(page);
+    await page.evaluate(() => {
+        const result = (id, path, error) => setTimeout(() =>
+            window.dispatchEvent(new CustomEvent('nasim-backup-result', { detail: { id, path, error } })), 10);
+        window.showDirectoryPicker = () => { throw Error('Web picker must not run'); };
+        window.sim = { picks: 0, writes: 0, path: null, denied: false };
+        window.NRAndroid = {
+            backupFolder(id) { result(id, sim.denied ? null : sim.path); },
+            chooseBackupFolder(id) {
+                sim.picks++;
+                sim.denied = false;
+                sim.path = sim.picks === 1 ? null : 'نسیم ' + sim.picks;
+                result(id, sim.path);
+            },
+            writeAutoBackup(id, data) {
+                if (sim.denied) return result(id, null, 'دسترسی به پوشه قطع شده است');
+                const backup = JSON.parse(data);
+                validateBackupData(backup);
+                sim.minutes = backup.settings.autoSyncIntervalMinutes;
+                sim.writes++;
+                result(id, null);
+            }
+        };
+        initAutoSyncOnStartup();
+    });
+    const enable = page.locator('#btn-autosync-popup-enable');
+    await page.locator('#autosync-popup-interval').fill('60');
+    await enable.click();
+    await expect(page.locator('#autosync-status-text')).toContainText('یک پوشه');
+    expect(await page.evaluate(() => window.settings.autoSyncEnabled)).toBe(false);
+    await enable.click();
+    await expect.poll(() => page.evaluate(() => sim.writes)).toBe(1);
+    expect(await page.evaluate(() => sim.minutes)).toBe(60);
+    await page.evaluate(() => reactivateAutoSync());
+    expect(await page.evaluate(() => sim.picks)).toBe(2);
+    await page.evaluate(() => { sim.denied = true; return performAutoSync(); });
+    await expect(page.locator('#autosync-status-text')).toContainText('دسترسی به پوشه قطع شده');
+    await switchTab(page, 'settings', isMobile);
+    await page.locator('#btn-settings-sub-data').click();
+    await page.locator('#android-backup-folder button').click();
+    await expect(page.locator('#native-backup-path')).toHaveText('نسیم 3');
+    await expect.poll(() => page.evaluate(() => sim.writes)).toBe(3);
+});
+
 test('Windows backup passes restorable JSON to Tauri, including after a folder change', async ({ page, isMobile }) => {
     test.skip(isMobile, 'Windows desktop only');
     await openApp(page);
@@ -144,6 +190,53 @@ test('Windows backup passes restorable JSON to Tauri, including after a folder c
     await expect.poll(() => page.evaluate(() => window.savedCopies.map(x => [x.command, x.folder]))).toEqual([
         ['write_auto_backup', 'D:/First'], ['write_auto_backup', 'D:/Second'], ['save_manual_backup', 'D:/Second']
     ]);
+});
+
+test('installed app offers direct installation with verified metadata, including on narrow screens', async ({ page, isMobile }) => {
+    if (isMobile) await page.setViewportSize({ width: 360, height: 740 });
+    await openApp(page);
+    await switchTab(page, 'settings', isMobile);
+    const tab = page.locator('#btn-settings-sub-updates');
+    await expect(tab).toBeInViewport({ ratio: 1 });
+    await tab.click();
+    const repo = 'EhspGithub/CRM-Nasim-Download';
+    const version = '99.2.1';
+    const digest = 'sha256:' + 'b'.repeat(64);
+    const assets = ['Android-v99.2.1.apk', 'Windows-v99.2.1-Setup.exe', 'Windows-v99.2.1.msi'].map(suffix => ({
+        name: 'NasimRahayi-' + suffix, size: 100, digest,
+        browser_download_url: 'https://github.com/' + repo + '/releases/download/v' + version + '/NasimRahayi-' + suffix
+    }));
+    await page.route('https://api.github.com/repos/' + repo + '/releases/latest', route =>
+        route.fulfill({ json: { tag_name: 'v' + version, assets } }));
+    // Simulate each native interface after startup, with an isolated browser database.
+    await page.evaluate(mobile => {
+        window.requests = [];
+        if (mobile) window.NRAndroid = { installUpdate(version, digest) {
+            window.requests.push({ version, digest, kind: 'apk' });
+            window.dispatchEvent(new CustomEvent('nasim-update', { detail: 'permission' }));
+        } };
+        else window.__TAURI__ = { core: { invoke: async (command, args) => {
+            if (command !== 'install_update') throw Error(command);
+            window.requests.push(args);
+            return false;
+        } } };
+    }, isMobile);
+    await page.addScriptTag({ url: '/js/features/updates.js' });
+    const check = page.locator('#check-updates');
+    await check.click();
+    const buttons = page.locator('#update-links button');
+    await expect(buttons).toHaveCount(isMobile ? 1 : 2);
+    await buttons.first().click();
+    await expect(page.locator('#update-status')).toContainText(isMobile ? 'اجازهٔ نصب' : 'لغو شد');
+    expect(await page.evaluate(() => window.requests)).toEqual([{ version, digest, kind: isMobile ? 'apk' : 'exe' }]);
+    if (!isMobile) {
+        await buttons.last().click();
+        await expect.poll(() => page.evaluate(() => window.requests.at(-1).kind)).toBe('msi');
+    }
+    for (const asset of assets) delete asset.digest;
+    await check.click();
+    await expect(page.locator('#update-links a')).toHaveCount(isMobile ? 1 : 2);
+    await expect(buttons).toHaveCount(0);
 });
 
 test('updates are manual and only offer matching public installers', async ({ page, isMobile }) => {
