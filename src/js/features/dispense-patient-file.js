@@ -615,7 +615,7 @@ function renderModalTabBody() {
                                 <option value="فوت" ${p.deactiveReason === 'فوت' ? 'selected' : ''}>فوت</option>
                                 <option value="عدم مراجعه طولانی مدت" ${p.deactiveReason === 'عدم مراجعه طولانی مدت' ? 'selected' : ''}>عدم مراجعه طولانی مدت</option>
                                 <option value="مشکلات مالی" ${p.deactiveReason === 'مشکلات مالی' ? 'selected' : ''}>مشکلات مالی</option>
-                                <option value="علت نامشخص" ${p.deactiveReason === 'علت نامشخص' ? 'selected' : ''}>علت نامشخص</option>
+                                <option value="حذف پرونده" ${p.deactiveReason === 'حذف پرونده' ? 'selected' : ''}>حذف پرونده</option>
                                 <option value="سایر" ${p.deactiveReason === 'سایر' ? 'selected' : ''}>سایر</option>
                             </select>
                         </div>
@@ -1433,10 +1433,6 @@ window.saveModalInlineChanges = function(event) {
     p.initialPriority = formInitialPriority;
     p.status = formStatus;
 
-    if (oldStatus !== formStatus && typeof applyFileStatusRule === 'function') {
-        applyFileStatusRule(p, formStatus);
-    }
-
     // Set default attendance to absent if deactivated
     p.attendance = formStatus === 'غیرفعال' ? 'غیبت' : formAttendance;
     p.insurance = formInsurance;
@@ -1450,7 +1446,11 @@ window.saveModalInlineChanges = function(event) {
     p.campStays = campData.campStays;
     p.medHistory = medHistories;
     p.medicalNotes = document.getElementById('m-p-medicalNotes').value;
+    const previousReason = p.deactiveReason;
     p.deactiveReason = formStatus === 'غیرفعال' ? deReason : '';
+    if (oldStatus !== formStatus || previousReason === 'حذف پرونده' || p.deactiveReason === 'حذف پرونده') {
+        applyFileStatusRule(p, formStatus);
+    }
     p.deactiveNotes = formStatus === 'غیرفعال' ? deNotes : '';
 
     if (isInsuranceChanged) {

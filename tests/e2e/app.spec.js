@@ -59,6 +59,37 @@ test('every section of the app opens', async ({ page, isMobile }) => {
     expect(problems).toEqual([]);
 });
 
+test('file deletion is a reversible status linked to the deactivation reason', async ({ page, isMobile }) => {
+    await openApp(page);
+    await page.evaluate(() => {
+        closeAutoSyncStartupPopup();
+        window.patients = [{ id: 'sync-test', fullName: 'آزمایشی', status: 'فعال', attendance: 'منظم',
+            code: 9000, phone: '', nationalId: '', currentDrug: 'اپیوم', currentDosage: 1 }];
+    });
+    await switchTab(page, 'patients-list', isMobile);
+    const status = page.locator('#directory-table-body select[onchange^="inlineUpdateStatus"]').first();
+    const location = page.locator('#directory-table-body select[title="محل پرونده"]').first();
+    const reason = page.locator('#deactivate-reason');
+    await status.selectOption('غیرفعال');
+    await expect(reason.locator('option[value="علت نامشخص"]')).toHaveCount(0);
+    await reason.selectOption('حذف پرونده');
+    await page.locator('#deactivate-submit-btn').click();
+    await expect(location).toHaveValue('حذف پرونده');
+    await status.selectOption('فعال');
+    await expect(location).toHaveValue('فعال');
+    await location.selectOption('حذف پرونده');
+    await expect(status).toHaveValue('غیرفعال');
+    await expect(status).toHaveAttribute('title', /حذف پرونده/);
+    await expect.poll(() => page.evaluate(async () =>
+        (await dbGetAll('patients')).find(p => p.id === 'sync-test')?.deactiveReason
+    )).toBe('حذف پرونده');
+    await page.evaluate(() => openDeactivateModal('sync-test'));
+    await expect(reason).toHaveValue('حذف پرونده');
+    await reason.selectOption('سایر');
+    await page.locator('#deactivate-submit-btn').click();
+    await expect(location).toHaveValue('بایگانی');
+});
+
 test('saved settings survive a reload (IndexedDB)', async ({ page, isMobile }) => {
     const problems = watchProblems(page);
     await openApp(page);

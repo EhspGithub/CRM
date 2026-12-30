@@ -299,9 +299,9 @@ function handleFormSubmit(event) {
         deactiveNotes: statusVal === 'غیرفعال' ? deactiveNotesVal : ''
     };
 
-    // محل پرونده: ثبت جدید ← از نوع حضور؛ ویرایش ← مقدار قبلی حفظ می‌شود و فقط با تغییر نوع حضور هماهنگ می‌شود
+    // تغییر علت حذف نیز باید محل پرونده را به‌روز کند.
     patientPayload.fileStatus = editingPatient ? getPatientFileStatus(editingPatient) : (statusVal === 'غیرفعال' ? 'بایگانی' : 'فعال');
-    if (editingPatient && editingPatient.status !== patientPayload.status) {
+    if (editingPatient?.status !== patientPayload.status || editingPatient?.deactiveReason === 'حذف پرونده' || patientPayload.deactiveReason === 'حذف پرونده') {
         applyFileStatusRule(patientPayload, patientPayload.status);
     }
 
@@ -641,25 +641,36 @@ function getPatientFileStatus(p) {
     return (p && p.status === 'غیرفعال') ? 'بایگانی' : 'فعال';
 }
 
-// هماهنگی خودکار با «نوع حضور»: غیرفعال ← بایگانی ؛ برگشت به فعال ← فعال (فقط اگر خودکار بایگانی شده بود).
-// «حذف پرونده» فقط دستی انتخاب می‌شود و این قاعده هرگز آن را عوض نمی‌کند. «معلق» هم با فعال‌شدن تغییر نمی‌کند.
+// «حذف پرونده» یک وضعیت است و رکورد را از پایگاه داده پاک نمی‌کند.
 function applyFileStatusRule(p, newPresenceStatus) {
     const current = getPatientFileStatus(p);
-    let next = current;
-    if (current !== 'حذف پرونده') {
-        if (newPresenceStatus === 'غیرفعال') next = 'بایگانی';
-        else if (current === 'بایگانی') next = 'فعال';
+    if (newPresenceStatus === 'غیرفعال') {
+        p.fileStatus = p.deactiveReason === 'حذف پرونده' ? 'حذف پرونده' : 'بایگانی';
+    } else {
+        p.fileStatus = current === 'معلق' ? current : 'فعال';
     }
-    p.fileStatus = next;
-    return next;
+    return p.fileStatus;
 }
 
 function inlineUpdateFileStatus(id, value) {
     if (!FILE_STATUS_OPTIONS.includes(value)) return;
     const idx = window.patients.findIndex(p => p.id === id);
     if (idx === -1) return;
-    const old = getPatientFileStatus(window.patients[idx]);
-    window.patients[idx].fileStatus = value;
+    const patient = window.patients[idx];
+    const old = getPatientFileStatus(patient);
+    const oldStatus = patient.status;
+    const oldReason = patient.deactiveReason || '';
+    patient.fileStatus = value;
+    if (value === 'حذف پرونده') {
+        patient.status = 'غیرفعال';
+        patient.attendance = 'غیبت';
+        patient.deactiveReason = value;
+    } else if (oldReason === 'حذف پرونده') {
+        patient.deactiveReason = '';
+        if (value === 'فعال') patient.status = 'فعال';
+    }
+    if (patient.status !== oldStatus) logChange(id, "نوع حضور (سریع)", oldStatus, patient.status);
+    if ((patient.deactiveReason || '') !== oldReason) logChange(id, "علت غیرفعال شدن پرونده", oldReason || "-", patient.deactiveReason || "-");
     if (old !== value) logChange(id, "محل پرونده (بایگانی / معلق / حذف)", old, value);
 
     dbPutRecord('patients', window.patients[idx]);
@@ -667,6 +678,7 @@ function inlineUpdateFileStatus(id, value) {
 
     showToast(`محل پرونده مراجع به «${value}» تغییر کرد.`);
     renderPatientsList();
+    renderDashboard();
 }
 
 // Inline Status Change intercept for "غیرفعال" popup trigger
@@ -706,7 +718,7 @@ function openDeactivateModal(id) {
 
     document.getElementById('deactivate-patient-id').value = id;
     document.getElementById('deactivate-patient-details').innerText = `${p.fullName || (p.name + ' ' + p.lastname)} (پرونده: ${p.code} - تلفن تماس: ${p.phone})`;
-    document.getElementById('deactivate-reason').value = '';
+    document.getElementById('deactivate-reason').value = getPatientFileStatus(p) === 'حذف پرونده' ? 'حذف پرونده' : '';
     document.getElementById('deactivate-notes').value = '';
 
     // Defensive reset: guarantee the Save button is always usable when the modal opens,
@@ -753,13 +765,13 @@ function handleDeactivateSubmit(event) {
     if (idx > -1) {
         const oldStatus = window.patients[idx].status;
         const oldReason = window.patients[idx].deactiveReason;
+        const oldFileStatus = getPatientFileStatus(window.patients[idx]);
 
         window.patients[idx].status = 'غیرفعال';
         window.patients[idx].deactiveReason = reason;
         window.patients[idx].deactiveNotes = notes;
         window.patients[idx].attendance = 'غیبت'; // Inactive files default to absent on followups
-        const oldFileStatus = getPatientFileStatus(window.patients[idx]);
-        const newFileStatus = applyFileStatusRule(window.patients[idx], 'غیرفعال'); // → بایگانی
+        const newFileStatus = applyFileStatusRule(window.patients[idx], 'غیرفعال');
         if (oldFileStatus !== newFileStatus) logChange(id, "محل پرونده (بایگانی / معلق / حذف)", oldFileStatus, newFileStatus);
 
         logChange(id, "نوع حضور (سریع به غیرفعال)", oldStatus, "غیرفعال");
