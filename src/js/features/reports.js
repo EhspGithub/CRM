@@ -63,6 +63,7 @@ function resetReportBuilder() {
     document.getElementById('rep-col-admissiondate').checked = false;
     document.getElementById('rep-col-medicalnotes').checked = false;
     document.getElementById('rep-col-systemreason').checked = false;
+    document.getElementById('rep-col-blank').checked = false;
     if (document.getElementById('rep-col-camp')) document.getElementById('rep-col-camp').checked = false;
 
     const header = document.getElementById('report-table-header');
@@ -323,7 +324,8 @@ function buildCustomReport() {
         admissionDate: document.getElementById('rep-col-admissiondate').checked,
         medicalNotes: document.getElementById('rep-col-medicalnotes').checked,
         systemReason: document.getElementById('rep-col-systemreason').checked,
-        camp: !!(document.getElementById('rep-col-camp') || {}).checked
+        camp: !!(document.getElementById('rep-col-camp') || {}).checked,
+        blank: document.getElementById('rep-col-blank').checked
     };
 
     renderReportBuilderTable(filtered, cols);
@@ -385,6 +387,7 @@ function buildReportRowHTML(p, cols, latestVisitByPatient) {
         rowHTML += `<td class="p-4 text-[11px] font-yekan ${cs.has ? 'text-amber-800 font-bold' : 'text-slate-400'}">${escapeHTML(txt)}</td>`;
     }
 
+    if (cols.blank) rowHTML += '<td class="border-r border-slate-200"></td>';
     return rowHTML;
 }
 
@@ -443,6 +446,7 @@ function renderReportBuilderTable(dataset, cols) {
     if (cols.medicalNotes) trHead.innerHTML += `<th class="p-4 text-[10px]">یادداشت بالینی</th>`;
     if (cols.systemReason) trHead.innerHTML += `<th class="p-4 text-amber-600 font-bold">علت عدم ثبت در سامانه</th>`;
     if (cols.camp) trHead.innerHTML += `<th class="p-4 text-amber-700 font-bold">سابقه اقامت در کمپ</th>`;
+    if (cols.blank) trHead.innerHTML += '<th aria-label="ستون خالی" class="border-r border-slate-200" style="width:30mm;min-width:22mm"></th>';
     header.appendChild(trHead);
 
     // PERFORMANCE: build the patientId -> latest-visit lookup once for this render.

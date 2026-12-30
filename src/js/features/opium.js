@@ -120,11 +120,11 @@ function opSyncMemberPriorityFromPatient(pid, priority) {
 // Called whenever the OPIUM TABLE's priority <select> changes: mirrors it onto the
 // patient's own currentPriority field so the main record and every view derived from
 // it (patient detail card, dashboards, exports, ...) stay consistent.
-function opSyncPatientPriorityFromMember(pid, priority) {
+function opSyncPatientPriorityFromMember(pid, priority, treatmentChanged = false) {
     const p = opPatient(pid);
     if (!p) return;
     const normalized = priority || '';
-    if ((p.currentPriority || '') === normalized) return;
+    if (!treatmentChanged && (p.currentPriority || '') === normalized) return;
     if ((p.currentPriority || '') !== normalized) logChange(p.id, "اولویت اپیوم", p.currentPriority || "-", normalized || "-");
     p.currentPriority = normalized;
     dbPutRecord('patients', p);
@@ -597,7 +597,7 @@ function renderOpiumTable() {
 
     tbody.innerHTML = rows.map(({ m, p, f }, i) => {
         const last = f.last;
-        const prioSel = `<select onchange="opSetPriority('${m.patientId}', this.value)" ${m.active ? '' : 'disabled'} class="px-2 py-1 border border-gray-300 rounded-lg text-[11px] font-bold bg-white outline-none focus:border-teal-brand">
+        const prioSel = `<select title="انتخاب A1 یا A2 شروع اپیوم‌درمانی را از تاریخ افزودن ثبت می‌کند" onchange="opSetPriority('${m.patientId}', this.value)" ${m.active ? '' : 'disabled'} class="px-2 py-1 border border-gray-300 rounded-lg text-[11px] font-bold bg-white outline-none focus:border-teal-brand">
             <option value="">—</option>${OPIUM_PRIORITIES.map(x => `<option value="${x}" ${m.priority === x ? 'selected' : ''}>${x}</option>`).join('')}</select>`;
         const actions = m.active
             ? `<div class="flex items-center justify-center gap-1 whitespace-nowrap">
@@ -622,17 +622,40 @@ function renderOpiumTable() {
     }).join('');
 }
 
+// Membership alone is not a change of treatment. Only an explicit A selection starts it.
+function opStartTreatment(p, member, priority) {
+    if (!p || !['A1', 'A2'].includes(priority)) return false;
+    if (p.currentDrug === 'اپیوم' && Number(p.currentDosage) > 0) return false;
+    const lastAdd = (member.log || []).slice().reverse().find(entry => entry.action === 'add');
+    const date = opNormDate(lastAdd?.date) || opNormDate(member.addedAt) || opToday();
+    const change = {
+        id: crypto.randomUUID(), date, recordedAt: Date.now(), patientId: p.id,
+        prevDrug: p.currentDrug || '', prevDosage: p.currentDosage || 0,
+        prevPriority: p.currentPriority || '', newPriority: priority,
+        newDrug: 'اپیوم', newDosage: 8, status: 'تغییر درمان', source: 'opium',
+        notes: 'شروع اپیوم‌درمانی از تاریخ افزودن به فهرست مدیریت اپیوم'
+    };
+    (p.treatmentChanges ||= []).push(change);
+    p.currentDrug = change.newDrug;
+    p.currentDosage = change.newDosage;
+    logChange(p.id, 'درمان دارویی فعلی', change.prevDrug, change.newDrug);
+    logChange(p.id, 'دوز تجویزی فعلی', change.prevDosage, change.newDosage);
+    return true;
+}
+
 function opSetPriority(pid, value) {
     const m = opMemberByPatient(pid);
-    if (!m || !m.active) return;
+    const patient = opPatient(pid);
+    if (!m || !m.active || !patient) return;
     if (value && !OPIUM_PRIORITIES.includes(value)) return;
+    const started = opStartTreatment(patient, m, value);
     m.priority = value;
     opPersist('opiumMembers', m);
     // یکپارچه‌سازی دوطرفه: همان اولویت در پرونده‌ی اصلی بیمار نیز ذخیره می‌شود تا هر دو بخش
     // از یک منبع داده‌ی مشترک و معتبر بخوانند و پس از بارگذاری مجدد نیز هماهنگ بمانند.
-    opSyncPatientPriorityFromMember(pid, value);
+    opSyncPatientPriorityFromMember(pid, value, started);
     triggerBackupReminder();
-    showToast('اولویت بیمار ذخیره شد.');
+    showToast(started ? 'اپیوم‌درمانی با دوز ۸ سی‌سی از تاریخ افزودن به فهرست ثبت شد.' : 'اولویت بیمار ذخیره شد.');
     renderOpiumStats();
     renderOpiumTable();
 }
@@ -746,7 +769,7 @@ function confirmOpiumAdd() {
         } else {
             m = {
                 id: 'opm_' + pid, patientId: pid, active: true,
-                priority: OPIUM_PRIORITIES.includes(p.currentPriority) ? p.currentPriority : '',
+                priority: p.currentDrug === 'اپیوم' && OPIUM_PRIORITIES.includes(p.currentPriority) ? p.currentPriority : '',
                 addedAt: opToday(), removedAt: '', createdAt: Date.now(),
                 log: [{ action: 'add', date: opToday(), ts: Date.now() }]
             };

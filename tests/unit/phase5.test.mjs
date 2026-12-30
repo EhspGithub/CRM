@@ -6,6 +6,35 @@ import vm from 'node:vm';
 
 const ROOT = process.cwd();
 
+test('opium uses the latest re-add date and preserves adjusted doses across older visits', () => {
+    const ctx = createSandbox({ crypto: { randomUUID: () => 'change' }, logChange() {} });
+    loadScript(ctx, 'src/js/core/utils.js');
+    loadScript(ctx, 'src/js/features/opium.js');
+    loadScript(ctx, 'src/js/features/calls-visits.js');
+    const p = { id: 'test', currentDrug: 'ش متادون', currentDosage: 10 };
+    const member = { addedAt: '1403/03/01', log: [
+        { action: 'add', date: '1403/03/01' }, { action: 'remove', date: '1403/03/10' },
+        { action: 'add', date: '1404/01/02' }
+    ] };
+    assert.equal(ctx.opStartTreatment(p, member, 'A1'), true);
+    const change = p.treatmentChanges[0];
+    assert.equal(change.date, '1404/01/02');
+    p.currentDosage = 6;
+    assert.equal(ctx.opStartTreatment(p, member, 'A2'), false);
+    assert.equal(p.treatmentChanges.length, 1);
+    ctx.window.visits = [{ patientId: p.id, date: '1404/01/01', newDrug: 'ش متادون', newDosage: 10 }];
+    ctx.syncPatientCurrentProtocolFromVisits(p, change);
+    assert.equal(p.currentDosage, 6);
+    const later = { patientId: p.id, date: '1404/01/03', newDrug: 'ش متادون', newDosage: 12 };
+    ctx.window.visits.push(later);
+    ctx.syncPatientCurrentProtocolFromVisits(p, change);
+    assert.equal(p.currentDrug, later.newDrug);
+    ctx.window.visits.pop();
+    ctx.syncPatientCurrentProtocolFromVisits(p, later);
+    assert.equal(p.currentDrug, 'اپیوم');
+    assert.equal(p.currentDosage, 8);
+});
+
 function createSandbox(overrides = {}) {
     const context = {
         window: {},

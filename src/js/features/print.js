@@ -359,9 +359,7 @@ function generatePatientPrintHTML(p, sections) {
     // --- سوابق ویزیت و درمان: کل تاریخچه (بدون سقف ۵ مورد سابق)، دقیقاً هم‌راستا با تب زنده ---
     let visitsHtml = '';
     if (sections.visits) {
-        const pVisits = window.visits
-            .filter(v => v.patientId === p.id)
-            .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+        const pVisits = patientTreatmentTimeline(p);
 
         visitsHtml = `
         <div class="mb-4 print-avoid-break">
@@ -373,7 +371,7 @@ function generatePatientPrintHTML(p, sections) {
                         <th class="p-1.5 border-l border-slate-300">تاریخ</th>
                         <th class="p-1.5 border-l border-slate-300">درمان/دوز</th>
                         <th class="p-1.5 border-l border-slate-300">وضعیت</th>
-                        <th class="p-1.5">یادداشت پزشک</th>
+                        <th class="p-1.5">یادداشت</th>
                     </tr>
                 </thead>
                 <tbody>

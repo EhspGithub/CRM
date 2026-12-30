@@ -1,19 +1,25 @@
 // نسیم رهایی — پیگیری تلفنی و ویزیت‌ها
 // (اسکریپت کلاسیک؛ همه فایل‌های src/js به ترتیب فهرست index.html در یک دامنه سراسری اجرا می‌شوند)
 
-// Helper: Synchronizes patient's currentDrug, currentDosage, and currentPriority from the
-// chronologically latest visit (or falls back to initialDrug / initialDosage / initialPriority
-// if the patient has no visits left). Prevents backdated visits from overwriting newer protocols.
-function syncPatientCurrentProtocolFromVisits(patient) {
+// Treatment changes appear on the timeline, but never count as visits or deliveries.
+function patientTreatmentTimeline(patient) {
+    const changes = Array.isArray(patient.treatmentChanges) ? patient.treatmentChanges : [];
+    const events = (window.visits || []).filter(v => v && v.patientId === patient.id);
+    return events.concat(changes).sort((a, b) =>
+        String(b.date || '').localeCompare(String(a.date || ''))
+        || (b.recordedAt || 0) - (a.recordedAt || 0)
+        || String(b.id || '').localeCompare(String(a.id || '')));
+}
+
+// Preserve subsequent manual adjustments when an older visit changes.
+function syncPatientCurrentProtocolFromVisits(patient, previousLatest = null) {
     if (!patient) return;
-    const sortedVisits = (window.visits || [])
-        .filter(visit => visit && visit.patientId === patient.id)
-        .sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))
-            || String(b.id || '').localeCompare(String(a.id || '')));
+    const sortedVisits = patientTreatmentTimeline(patient);
 
     const prevPriority = patient.currentPriority || '';
     if (sortedVisits.length > 0) {
         const latest = sortedVisits[0];
+        if (latest.source === 'opium' && previousLatest === latest && patient.currentDrug === 'اپیوم') return;
         patient.currentDrug = latest.newDrug;
         patient.currentDosage = latest.newDosage;
         patient.currentPriority = latest.newDrug === 'اپیوم' ? (latest.newPriority || '') : '';
@@ -202,13 +208,13 @@ function deleteVisitRecord(visitId) {
         "آیا از حذف کامل و غیرقابل بازگشت این رکورد ویزیت طولی اطمینان دارید؟",
         () => {
             const patientId = v.patientId;
+            const patient = window.patients.find(p => p.id === patientId);
+            const previousLatest = patient && patientTreatmentTimeline(patient)[0];
             window.visits = window.visits.filter(visit => visit.id !== visitId);
             dbDeleteRecord('visits', visitId);
 
-            // Keep patient current state (drug, dosage, priority) synced with latest remaining visit
-            const patient = window.patients.find(p => p.id === patientId);
             if (patient) {
-                syncPatientCurrentProtocolFromVisits(patient);
+                syncPatientCurrentProtocolFromVisits(patient, previousLatest);
                 dbPutRecord('patients', patient);
             }
 
@@ -267,7 +273,7 @@ function handleVisitSubmit(event) {
         const visitAddictionTest = document.getElementById('visit-addiction-test').checked;
         const visitTestResult = document.getElementById('visit-test-result').value;
 
-        // Direct route: Edit vs creation logic separation
+        const previousLatest = patientTreatmentTimeline(patient)[0];
         const editId = document.getElementById('visit-edit-id').value;
 
         if (editId) {
@@ -289,12 +295,13 @@ function handleVisitSubmit(event) {
                 };
 
                 dbPutRecord('visits', window.visits[vIndex]);
-                syncPatientCurrentProtocolFromVisits(patient);
+                syncPatientCurrentProtocolFromVisits(patient, previousLatest);
                 showToast(`ویزیت مورخ ${oldV.date} با موفقیت ویرایش شد.`);
             }
         } else {
             const newVisitPayload = {
                 id: crypto.randomUUID(),
+                recordedAt: Date.now(),
                 patientId: pId,
                 date: document.getElementById('visit-date').value,
                 notes: document.getElementById('visit-notes').value,
@@ -317,7 +324,7 @@ function handleVisitSubmit(event) {
 
             // Recompute patient's currentDrug/currentDosage/currentPriority from the chronologically
             // latest visit so adding a backdated historical visit never overwrites a newer visit's protocol.
-            syncPatientCurrentProtocolFromVisits(patient);
+            syncPatientCurrentProtocolFromVisits(patient, previousLatest);
 
             // Auto-apply aligned reasons if treatment gets discharged or canceled
             if (visitStatus === 'ترخیص') {

@@ -263,6 +263,7 @@ function handleFormSubmit(event) {
     const editingPatient = isEdit ? window.patients.find(p => p.id === isEdit) : null;
 
     const patientPayload = {
+        ...(editingPatient || {}),
         id: targetId,
         code: parseInt(document.getElementById('p-code').value),
         fullName: document.getElementById('p-fullName').value,
@@ -581,7 +582,7 @@ function renderPaginatedPatients() {
             </td>
             <td class="p-4 text-center">
                 <span class="px-2 py-0.5 rounded text-[11px] font-bold whitespace-nowrap inline-block ${getDrugHighlightStyle(p.currentDrug)}">
-                    ${escapeHTML(p.currentDrug)}${(p.currentDrug === 'اپیوم' && p.currentPriority) ? `<span class="text-slate-300 font-normal mx-0.5">/</span>${escapeHTML(p.currentPriority)}` : ''} ${p.currentDosage ? `<span class="text-slate-300 font-normal mx-0.5">/</span>${formatDosageHTML(p.currentDrug, p.currentDosage)}` : ''}
+                    ${p.currentDrug === 'اپیوم' ? 'اپیوم‌درمانی' : escapeHTML(p.currentDrug)}${(p.currentDrug === 'اپیوم' && p.currentPriority) ? `<span class="text-slate-300 font-normal mx-0.5">/</span>${escapeHTML(p.currentPriority)}` : ''} ${p.currentDosage ? `<span class="text-slate-300 font-normal mx-0.5">/</span>${formatDosageHTML(p.currentDrug, p.currentDosage)}` : ''}
                 </span>
             </td>
             <td class="p-2 text-center">

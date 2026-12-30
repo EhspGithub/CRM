@@ -59,6 +59,76 @@ test('every section of the app opens', async ({ page, isMobile }) => {
     expect(problems).toEqual([]);
 });
 
+test('manual A priority starts opium on the membership date and persists without a visit', async ({ page, isMobile }) => {
+    await openApp(page);
+    await page.evaluate(() => {
+        closeAutoSyncStartupPopup();
+        window.patients = [{ id: 'op-test', fullName: 'آزمایشی', status: 'فعال', attendance: 'منظم',
+            code: 9001, phone: '', nationalId: '', initialDrug: 'ش متادون', initialDosage: 10,
+            currentDrug: 'ش متادون', currentDosage: 10, admissionDate: '1400/01/01' }];
+        window.opiumMembers = [];
+        window.visits = [];
+        window.opToday = () => '1404/02/01';
+    });
+    await switchTab(page, 'opium', isMobile);
+    await page.locator('[onclick="openOpiumAddModal()"]').click();
+    await page.locator('#opium-add-search').fill('آزمایشی');
+    await page.locator('#opium-add-results input').first().check();
+    await page.locator('[onclick="confirmOpiumAdd()"]').click();
+    const priority = page.locator('#opium-table-body select[onchange^="opSetPriority"]').first();
+    const patient = () => page.evaluate(() => window.patients.find(p => p.id === 'op-test'));
+    await expect(priority).toHaveValue('');
+    expect((await patient()).currentDrug).toBe('ش متادون');
+    await page.evaluate(() => { window.opToday = () => '1404/02/05'; });
+    await priority.selectOption('B1');
+    expect((await patient()).currentDrug).toBe('ش متادون');
+    const first = isMobile ? 'A2' : 'A1';
+    const second = isMobile ? 'A1' : 'A2';
+    await priority.selectOption(first);
+    expect(await patient()).toMatchObject({ currentDrug: 'اپیوم', currentDosage: 8, currentPriority: first,
+        treatmentChanges: [{ date: '1404/02/01', prevDrug: 'ش متادون', prevDosage: 10, newDosage: 8, newPriority: first }] });
+    await priority.selectOption(second);
+    await page.evaluate(() => flushDbWriteQueue());
+    await openApp(page);
+    expect(await patient()).toMatchObject({ initialDrug: 'ش متادون', currentDrug: 'اپیوم', currentDosage: 8, currentPriority: second });
+    expect((await patient()).treatmentChanges).toHaveLength(1);
+    expect(await page.evaluate(() => window.visits.filter(v => v.patientId === 'op-test'))).toHaveLength(0);
+    await page.evaluate(() => closeAutoSyncStartupPopup());
+    await switchTab(page, 'patients-list', isMobile);
+    await expect(page.locator('#directory-table-body')).toContainText('اپیوم‌درمانی');
+    await page.evaluate(() => openDetailsModal('op-test', 'visits'));
+    await expect(page.locator('#details-modal-body')).toContainText('۱۴۰۴/۰۲/۰۱');
+    await expect(page.locator('#details-modal-body')).toContainText('ش متادون');
+});
+
+test('optional blank column ends each report row and print preview', async ({ page, isMobile }) => {
+    await openApp(page);
+    await page.evaluate(() => {
+        closeAutoSyncStartupPopup();
+        window.patients = [1, 2].map(code => ({ id: 'report-' + code, code, fullName: 'آزمایشی',
+            status: 'فعال', attendance: 'منظم', phone: '', nationalId: '', currentDrug: 'اپیوم', currentDosage: 8 }));
+    });
+    await switchTab(page, 'reports-analytics', isMobile);
+    const blank = page.locator('#rep-col-blank');
+    const build = page.locator('[onclick="buildCustomReport()"]');
+    await expect(blank).not.toBeChecked();
+    await build.click();
+    const headers = page.locator('#report-table-header th');
+    const original = await headers.allTextContents();
+    expect(original.length).toBeGreaterThan(1);
+    await blank.check();
+    await build.click();
+    await expect(headers).toHaveText([...original, '']);
+    await expect(page.locator('#report-table-body td:last-child')).toHaveText(['', '']);
+    await page.locator('[onclick="openPrintPreview()"]').click();
+    await expect(page.locator('#print-preview-content thead th')).toHaveText([...original, '']);
+    await expect(page.locator('#print-preview-content tbody td:last-child')).toHaveText(['', '']);
+    await page.emulateMedia({ media: 'print' });
+    const cells = page.locator('#printable-report-area tbody td:last-child');
+    await expect(cells).toHaveText(['', '']);
+    expect(await cells.first().evaluate(cell => cell.getBoundingClientRect().width)).toBeGreaterThan(80);
+});
+
 test('file deletion is a reversible status linked to the deactivation reason', async ({ page, isMobile }) => {
     await openApp(page);
     await page.evaluate(() => {

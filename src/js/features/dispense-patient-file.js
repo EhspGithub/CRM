@@ -881,9 +881,7 @@ function renderModalTabBody() {
             `;
         }
     } else if (activeModalTab === 'visits') {
-        const pVisits = window.visits
-            .filter(v => v.patientId === p.id)
-            .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+        const pVisits = patientTreatmentTimeline(p);
         if (!pVisits.length) {
             body.innerHTML = `<div class="p-8 text-center text-xs text-slate-400 italic font-bold">تاکنون هیچگونه ویزیت بالینی طولی برای این مراجع ثبت نشده است.</div>`;
             return;
@@ -891,6 +889,14 @@ function renderModalTabBody() {
 
         let listHTML = `<div class="relative border-r-2 border-teal-brand pr-6 space-y-6">`;
         pVisits.forEach((v, index) => {
+            if (v.source === 'opium') {
+                listHTML += `<div class="bg-teal-50 border border-teal-200 rounded-2xl p-4 text-xs space-y-2">
+                    <div class="font-bold text-teal-800">تغییر درمان از مدیریت اپیوم · ${escapeHTML(toPersianDigits(v.date))}</div>
+                    <div>درمان قبلی: ${escapeHTML(v.prevDrug || '—')} / ${formatDosageHTML(v.prevDrug, v.prevDosage)}</div>
+                    <div class="font-bold">اپیوم‌درمانی / ${formatDosageHTML(v.newDrug, v.newDosage)} · اولویت شروع: ${escapeHTML(v.newPriority)}</div>
+                </div>`;
+                return;
+            }
             // Logic to display test badges
             let testBadges = '';
             if (v.labRequest) testBadges += `<span class="px-2 py-0.5 bg-blue-100 text-blue-700 border border-blue-200 rounded text-[9px] ml-1 shadow-sm">درخواست آزمایش</span>`;
